@@ -43,6 +43,28 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!user) return;
+    const syncRole = () => {
+      api<{ data: User }>('/auth/me')
+        .then((res) => {
+          setUser((prev) => {
+            if (!prev) return res.data;
+            if (prev.role !== res.data.role || prev.name !== res.data.name || prev.email !== res.data.email) {
+              if (prev.role !== res.data.role) {
+                notify(`Your role was updated to ${res.data.role.toUpperCase()}`);
+              }
+              return res.data;
+            }
+            return prev;
+          });
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('focus', syncRole);
+    return () => window.removeEventListener('focus', syncRole);
+  }, [Boolean(user), notify]);
+
+  useEffect(() => {
     if (!user?.exp) return;
     const msLeft = user.exp - Date.now();
     if (msLeft <= 0) {

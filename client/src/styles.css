@@ -1960,3 +1960,14 @@ button:focus-visible {
   stroke-linecap: butt;
   transition: stroke-dasharray 0.45s ease, stroke-dashoffset 0.45s ease;
 }
+
+.role-select {
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}

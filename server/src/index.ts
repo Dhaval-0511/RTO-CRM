@@ -27,8 +27,20 @@ class HttpError extends Error {
 }
 const h = (fn: (req: Request, res: Response) => Promise<void>): RequestHandler => (req, res, next) => { fn(req, res).catch(next); };
 const auth: RequestHandler = (req, res, next) => {
-  try { res.locals.user = jwt.verify(req.cookies.token ?? '', SECRET); } catch { return next(new HttpError(401, 'unauthorized', 'Sign in required')); }
-  next();
+  let decoded: AuthUser & { exp?: number };
+  try {
+    decoded = jwt.verify(req.cookies.token ?? '', SECRET) as AuthUser & { exp?: number };
+  } catch {
+    return next(new HttpError(401, 'unauthorized', 'Sign in required'));
+  }
+  pool.query('SELECT id,name,username,email::text AS email,role,is_active FROM users WHERE id=$1', [decoded.id])
+    .then((rs) => {
+      const u = rs.rows[0] as (AuthUser & { is_active: boolean }) | undefined;
+      if (!u || !u.is_active) return next(new HttpError(401, 'unauthorized', 'Account is inactive or sign in required'));
+      res.locals.user = { ...decoded, id: u.id, name: u.name, username: u.username, email: u.email, role: u.role };
+      next();
+    })
+    .catch(next);
 };
 const staffOnly: RequestHandler = (_q, res, next) =>
   res.locals.user.role === 'staff' ? next() : next(new HttpError(403, 'forbidden', 'Admin is view-only (monitoring)'));
@@ -460,6 +472,21 @@ r.patch('/users/:id/status', auth, adminOnly, h(async (req, res) => {
   )).rows[0];
   if (!row) throw new HttpError(404, 'not_found', 'User not found');
   logAudit(res.locals.user.id, 'users', id, 'update', { isActive: b.isActive });
+  res.json({ data: camelRow(row) });
+}));
+
+r.patch('/users/:id/role', auth, adminOnly, h(async (req, res) => {
+  const id = idOf(req);
+  if (String(id) === String(res.locals.user.id)) {
+    throw new HttpError(400, 'cannot_modify_self', 'You cannot change your own admin role');
+  }
+  const b = z.object({ role: z.enum(['admin', 'staff']) }).parse(req.body);
+  const row = (await pool.query(
+    `UPDATE users SET role=$1::user_role WHERE id=$2 RETURNING id, name, username, email::text AS email, role, is_active, created_at`,
+    [b.role, id],
+  )).rows[0];
+  if (!row) throw new HttpError(404, 'not_found', 'User not found');
+  logAudit(res.locals.user.id, 'users', id, 'update', { role: b.role });
   res.json({ data: camelRow(row) });
 }));
 

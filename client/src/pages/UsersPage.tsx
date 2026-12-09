@@ -42,6 +42,20 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
       .finally(() => setBusyId(null));
   };
 
+  const changeRole = (u: AdminUser, nextRole: 'admin' | 'staff') => {
+    setBusyId(u.id);
+    api<{ data: AdminUser }>(`/users/${u.id}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role: nextRole }),
+    })
+      .then((res) => {
+        setUsers((prev) => prev.map((item) => (item.id === u.id ? res.data : item)));
+        notify(`${u.name} role changed to ${res.data.role.toUpperCase()}`);
+      })
+      .catch((err: Error) => notify(err.message, 'error'))
+      .finally(() => setBusyId(null));
+  };
+
   const q = search.trim().toLowerCase();
   const filtered = q
     ? users.filter(
@@ -124,9 +138,20 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
                       <td data-label="Username" className="mono muted-text">{u.username ?? '—'}</td>
                       <td data-label="Email" className="mono">{u.email}</td>
                       <td data-label="Role">
-                        <span className={`role-badge ${u.role === 'staff' ? 'role-staff' : 'role-admin'}`}>
-                          {u.role.toUpperCase()}
-                        </span>
+                        {isSelf ? (
+                          <span className="role-badge role-admin">ADMIN</span>
+                        ) : (
+                          <select
+                            className={`role-select ${u.role === 'staff' ? 'role-staff' : 'role-admin'}`}
+                            aria-label={`Role for ${u.name}`}
+                            value={u.role}
+                            disabled={busyId === u.id}
+                            onChange={(e) => changeRole(u, e.target.value as 'admin' | 'staff')}
+                          >
+                            <option value="staff">STAFF</option>
+                            <option value="admin">ADMIN</option>
+                          </select>
+                        )}
                       </td>
                       <td data-label="Status">
                         <span className={`active-badge ${u.isActive ? 'on' : 'off'}`}>
