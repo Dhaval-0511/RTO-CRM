@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
-import { AdminUser, api } from '../api';
+import { useEffect, useMemo, useState } from 'react';
+import { AdminUser, api, createPageCache } from '../api';
+
+const PAGE_SIZE = 10;
 
 type UsersPageProps = {
   currentUserId: string;
@@ -8,25 +10,58 @@ type UsersPageProps = {
 
 export function UsersPage({ currentUserId, notify }: UsersPageProps) {
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = () => {
-    setLoading(true);
-    api<{ data: AdminUser[] }>('/users')
-      .then((res) => {
-        setUsers(res.data);
-        setError('');
-      })
-      .catch((err: Error) => setError(err.message))
-      .finally(() => setLoading(false));
-  };
+  const cache = useMemo(() => createPageCache<{ data: AdminUser[]; total: number }>(), []);
 
   useEffect(() => {
-    load();
-  }, []);
+    const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+    if (search.trim()) params.set('search', search.trim());
+    const key = params.toString();
+
+    const cached = cache.get(key);
+    if (cached) {
+      setUsers(cached.data);
+      setTotal(cached.total);
+      setLoading(false);
+      setError('');
+      return;
+    }
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      setLoading(true);
+      api<{ data: AdminUser[]; meta?: { total: number } }>(`/users?${key}`, { signal: ctrl.signal })
+        .then((res) => {
+          const nextTotal = res.meta?.total ?? res.data.length;
+          cache.set(key, { data: res.data, total: nextTotal });
+          setUsers(res.data);
+          setTotal(nextTotal);
+          setError('');
+        })
+        .catch((err: Error) => {
+          if (err.name !== 'AbortError') setError(err.message);
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
+    }, search ? 200 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [page, search, tick, cache]);
+
+  const reload = () => {
+    cache.clear();
+    setTick((n) => n + 1);
+  };
 
   const toggleStatus = (u: AdminUser) => {
     setBusyId(u.id);
@@ -35,6 +70,7 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
       body: JSON.stringify({ isActive: !u.isActive }),
     })
       .then((res) => {
+        cache.clear();
         setUsers((prev) => prev.map((item) => (item.id === u.id ? res.data : item)));
         notify(`${u.name} is now ${res.data.isActive ? 'Active' : 'Inactive'}`);
       })
@@ -49,6 +85,7 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
       body: JSON.stringify({ role: nextRole }),
     })
       .then((res) => {
+        cache.clear();
         setUsers((prev) => prev.map((item) => (item.id === u.id ? res.data : item)));
         notify(`${u.name} role changed to ${res.data.role.toUpperCase()}`);
       })
@@ -56,16 +93,9 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
       .finally(() => setBusyId(null));
   };
 
-  const q = search.trim().toLowerCase();
-  const filtered = q
-    ? users.filter(
-        (u) =>
-          u.name.toLowerCase().includes(q) ||
-          (u.username ?? '').toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q) ||
-          u.role.toLowerCase().includes(q),
-      )
-    : users;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const startIdx = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const endIdx = Math.min(total, page * PAGE_SIZE);
 
   return (
     <>
@@ -74,7 +104,7 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
           <h1 className="page-title">User Management</h1>
           <p className="page-subtitle">View all staff and admin accounts and control active access.</p>
         </div>
-        <span className="count-badge">{users.length} users</span>
+        <span className="count-badge">{total} users</span>
       </div>
 
       <div className="toolbar-card">
@@ -85,22 +115,33 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
             placeholder="Search by name, username, email, or role…"
             aria-label="Search users"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
           />
           {search && (
-            <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="Clear search">
+            <button
+              type="button"
+              className="search-clear"
+              onClick={() => {
+                setSearch('');
+                setPage(1);
+              }}
+              aria-label="Clear search"
+            >
               ✕
             </button>
           )}
         </div>
-        <span className="toolbar-count">{filtered.length} shown</span>
+        <span className="toolbar-count">{users.length} shown</span>
       </div>
 
       {error ? (
         <div className="empty-state">
           <p className="empty-title error-title">Could not load users</p>
           <p className="empty-desc">{error}</p>
-          <button className="btn" onClick={load}>Retry</button>
+          <button className="btn" onClick={reload}>Retry</button>
         </div>
       ) : loading ? (
         <div className="table-card">
@@ -109,7 +150,7 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
             <div className="skeleton-bar skeleton-short" />
           </div>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : users.length === 0 ? (
         <div className="empty-state">
           <p className="empty-title">No matching users</p>
           <p className="empty-desc">Try a different search query.</p>
@@ -130,7 +171,7 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((u) => {
+                {users.map((u) => {
                   const isSelf = String(u.id) === String(currentUserId);
                   return (
                     <tr key={u.id}>
@@ -185,6 +226,20 @@ export function UsersPage({ currentUserId, notify }: UsersPageProps) {
           </div>
         </div>
       )}
+
+      <div className="pager">
+        <span>
+          Showing {startIdx}–{endIdx} of {total} · Page {page} of {pages}
+        </span>
+        <div className="pager-controls">
+          <button className="btn btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>
+          <button className="btn btn-sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+            Next
+          </button>
+        </div>
+      </div>
     </>
   );
 }

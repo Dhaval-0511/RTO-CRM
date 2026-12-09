@@ -27,8 +27,8 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
     financeCompanyId: row?.financeCompanyId ?? '',
     rtoAgentId: row?.rtoAgentId ?? '',
     dealerId: row?.dealerId ?? '',
-    tddStatus: row?.tddStatus ?? 'pending',
-    tddDate: row?.tddDate ?? '',
+    pddStatus: row?.pddStatus ?? 'pending',
+    pddDate: row?.pddDate ?? '',
     insuranceType: row?.insuranceType ?? 'old',
     insuranceTransferStatus: row?.insuranceTransferStatus ?? 'pending',
     notes: row?.notes ?? '',
@@ -60,8 +60,8 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
       financeCompanyId: form.financeCompanyId ? Number(form.financeCompanyId) : null,
       rtoAgentId: form.rtoAgentId ? Number(form.rtoAgentId) : null,
       dealerId: form.dealerId ? Number(form.dealerId) : null,
-      tddStatus: form.tddStatus,
-      tddDate: form.tddDate || null,
+      pddStatus: form.pddStatus,
+      pddDate: form.pddDate || null,
       insuranceType: form.insuranceType,
       insuranceTransferStatus: form.insuranceType === 'transfer' ? form.insuranceTransferStatus : null,
       notes: form.notes || null,
@@ -172,7 +172,7 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
           </div>
 
           <div>
-            <h3 className="form-section-title">Work Items, TDD &amp; Insurance</h3>
+            <h3 className="form-section-title">Work Items, PDD &amp; Insurance</h3>
             <div className="work-grid">
               {WORK_ITEMS.map(([k, label]) => (
                 <div className="work-item-card" key={k}>
@@ -209,18 +209,18 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
               ))}
 
               <div className="work-item-card">
-                <span className="work-item-name">TDD</span>
+                <span className="work-item-name">PDD</span>
                 <div className="work-item-controls">
-                  <select className="select" aria-label="TDD status" value={form.tddStatus} onChange={setField('tddStatus')}>
+                  <select className="select" aria-label="PDD status" value={form.pddStatus} onChange={setField('pddStatus')}>
                     <option value="ok">OK</option>
                     <option value="pending">Pending</option>
                   </select>
                   <input
                     type="date"
                     className="input mono"
-                    aria-label="TDD date"
-                    value={form.tddDate}
-                    onChange={setField('tddDate')}
+                    aria-label="PDD date"
+                    value={form.pddDate}
+                    onChange={setField('pddDate')}
                   />
                 </div>
               </div>

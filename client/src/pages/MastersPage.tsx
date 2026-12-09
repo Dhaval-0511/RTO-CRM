@@ -1,6 +1,7 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { api, Master } from '../api';
-import { ConfirmModal } from '../components/ConfirmModal';
+import { FormEvent, lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { api, createPageCache, Master } from '../api';
+
+const ConfirmModal = lazy(() => import('../components/ConfirmModal').then((m) => ({ default: m.ConfirmModal })));
 
 type MastersPageProps = {
   isStaff: boolean;
@@ -88,18 +89,31 @@ function MasterCard({
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<Master | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const cache = useMemo(() => createPageCache<{ data: Master[]; total: number }>(), []);
 
   useEffect(() => {
+    const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
+    if (search.trim()) params.set('search', search.trim());
+    const key = params.toString();
+
+    const cached = cache.get(key);
+    if (cached) {
+      setRows(cached.data);
+      setTotal(cached.total);
+      setLoading(false);
+      setError('');
+      return;
+    }
+
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
-      const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
-      if (search.trim()) params.set('search', search.trim());
-
-      api<{ data: Master[]; meta?: { total: number } }>(`${path}?${params.toString()}`, { signal: ctrl.signal })
+      api<{ data: Master[]; meta?: { total: number } }>(`${path}?${key}`, { signal: ctrl.signal })
         .then((res) => {
+          const nextTotal = res.meta?.total ?? res.data.length;
+          cache.set(key, { data: res.data, total: nextTotal });
           setRows(res.data);
-          setTotal(res.meta?.total ?? res.data.length);
+          setTotal(nextTotal);
           setError('');
         })
         .catch((err: Error) => {
@@ -114,7 +128,12 @@ function MasterCard({
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [path, page, pageSize, search, tick]);
+  }, [path, page, pageSize, search, tick, cache]);
+
+  const reload = () => {
+    cache.clear();
+    setTick((n) => n + 1);
+  };
 
   const resetForm = () => {
     setEditId(null);
@@ -137,7 +156,7 @@ function MasterCard({
       .then(() => {
         notify(editId ? 'Updated entry' : 'Added entry');
         resetForm();
-        setTick((n) => n + 1);
+        reload();
       })
       .catch((err: Error) => notify(err.message, 'error'))
       .finally(() => setBusy(false));
@@ -150,7 +169,7 @@ function MasterCard({
     })
       .then(() => {
         notify(`${m.name} ${m.isActive ? 'deactivated' : 'activated'}`);
-        setTick((n) => n + 1);
+        reload();
       })
       .catch((err: Error) => notify(err.message, 'error'));
   };
@@ -162,7 +181,7 @@ function MasterCard({
       .then(() => {
         notify(`Deleted ${deleting.name}`);
         setDeleting(null);
-        setTick((n) => n + 1);
+        reload();
       })
       .catch((err: Error) => notify(err.message, 'error'))
       .finally(() => setDeleteBusy(false));
@@ -338,13 +357,15 @@ function MasterCard({
       </div>
 
       {deleting && (
-        <ConfirmModal
-          title={`Delete ${title.slice(0, -1)}`}
-          message={`Are you sure you want to delete "${deleting.name}"?`}
-          busy={deleteBusy}
-          onConfirm={confirmDelete}
-          onCancel={() => setDeleting(null)}
-        />
+        <Suspense fallback={null}>
+          <ConfirmModal
+            title={`Delete ${title.slice(0, -1)}`}
+            message={`Are you sure you want to delete "${deleting.name}"?`}
+            busy={deleteBusy}
+            onConfirm={confirmDelete}
+            onCancel={() => setDeleting(null)}
+          />
+        </Suspense>
       )}
     </section>
   );

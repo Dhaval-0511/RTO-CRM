@@ -1,5 +1,5 @@
 export type Status = 'pending' | 'in_progress' | 'done' | 'not_applicable';
-export type TddStatus = 'ok' | 'pending';
+export type PddStatus = 'ok' | 'pending';
 export type InsuranceType = 'old' | 'new' | 'transfer';
 export type InsuranceTransferStatus = 'done' | 'pending' | 'hp' | 'na';
 export type ReportRange = 'daily' | 'week' | 'month' | '90d' | 'all';
@@ -24,8 +24,8 @@ export type CaseRow = {
   financeName: string | null;
   agentName: string | null;
   dealerName: string | null;
-  tddStatus: TddStatus;
-  tddDate: string | null;
+  pddStatus: PddStatus;
+  pddDate: string | null;
   insuranceType: InsuranceType;
   insuranceTransferStatus: InsuranceTransferStatus | null;
   notes: string | null;
@@ -46,7 +46,7 @@ export type Lookups = {
   dealers: Master[];
 };
 
-export type TddReport = {
+export type PddReport = {
   range: ReportRange;
   total: number;
   okCount: number;
@@ -54,6 +54,27 @@ export type TddReport = {
   okPercent: number;
   pendingPercent: number;
 };
+
+export function createPageCache<T>(ttlMs = 30_000) {
+  const store = new Map<string, { data: T; at: number }>();
+  return {
+    get(key: string): T | null {
+      const hit = store.get(key);
+      if (!hit) return null;
+      if (Date.now() - hit.at > ttlMs) {
+        store.delete(key);
+        return null;
+      }
+      return hit.data;
+    },
+    set(key: string, data: T): void {
+      store.set(key, { data, at: Date.now() });
+    },
+    clear(): void {
+      store.clear();
+    },
+  };
+}
 
 export type AdminUser = {
   id: string;

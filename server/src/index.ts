@@ -76,7 +76,7 @@ const FROM = `FROM cases c JOIN customers cu ON cu.id=c.customer_id
   LEFT JOIN dealers d ON d.id=c.dealer_id`;
 const COLS = `c.*, cu.name AS customer_name, cu.phone AS customer_phone, f.name AS finance_name, a.name AS agent_name, d.name AS dealer_name`;
 
-const TDD_STATUS = z.enum(['ok', 'pending']);
+const PDD_STATUS = z.enum(['ok', 'pending']);
 const INS_TYPE = z.enum(['old', 'new', 'transfer']);
 const INS_TRANSFER = z.enum(['done', 'pending', 'hp', 'na']);
 
@@ -87,8 +87,8 @@ const shape: Record<string, z.ZodType> = {
   financeCompanyId: z.number().int().nullable().optional(),
   rtoAgentId: z.number().int().nullable().optional(),
   dealerId: z.number().int().nullable().optional(),
-  tddStatus: TDD_STATUS.optional(),
-  tddDate: DATE.nullable().optional(),
+  pddStatus: PDD_STATUS.optional(),
+  pddDate: DATE.nullable().optional(),
   insuranceType: INS_TYPE.optional(),
   insuranceTransferStatus: INS_TRANSFER.nullable().optional(),
   notes: z.string().nullable().optional(),
@@ -323,7 +323,8 @@ for (const [p, table, hasCity] of MASTERS) {
 r.get('/cases', auth, h(async (req, res) => {
   const p = z.object({
     search: z.string().trim().optional(), status_field: z.enum(WORK).optional(), status: STATUS.optional(),
-    tdd_status: TDD_STATUS.optional(),
+    pdd_status: PDD_STATUS.optional(),
+    tdd_status: PDD_STATUS.optional(),
     page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(10),
   }).parse(req.query);
   const w = ['c.deleted_at IS NULL'];
@@ -334,7 +335,8 @@ r.get('/cases', auth, h(async (req, res) => {
     w.push('(cu.name ILIKE $1 OR f.name ILIKE $1 OR a.name ILIKE $1 OR d.name ILIKE $1 OR c.car_number ILIKE $2)');
   }
   if (p.status_field && p.status) { a.push(p.status); w.push(`c.${p.status_field}_status=$${a.length}`); }
-  if (p.tdd_status) { a.push(p.tdd_status); w.push(`c.tdd_status=$${a.length}`); }
+  const pddFilter = p.pdd_status ?? p.tdd_status;
+  if (pddFilter) { a.push(pddFilter); w.push(`c.pdd_status=$${a.length}`); }
   const where = w.join(' AND ');
   const [countRes, rowsRes] = await Promise.all([
     pool.query(`SELECT count(*)::int AS n ${FROM} WHERE ${where}`, a),
@@ -384,16 +386,16 @@ r.patch('/cases/:id', auth, staffOnly, h(async (req, res) => {
 r.patch('/cases/:id/status', auth, staffOnly, h(async (req, res) => {
   const id = idOf(req);
   const b = z.union([
-    z.object({ field: z.literal('tdd'), status: TDD_STATUS, date: DATE.nullable().optional() }),
+    z.object({ field: z.enum(['pdd', 'tdd']), status: PDD_STATUS, date: DATE.nullable().optional() }),
     z.object({ field: z.literal('insurance'), insuranceType: INS_TYPE, insuranceTransferStatus: INS_TRANSFER.nullable().optional() }),
     z.object({ field: z.enum(WORK), status: STATUS, date: DATE.nullable().optional() }),
   ]).parse(req.body);
 
   let rs;
-  if (b.field === 'tdd') {
+  if (b.field === 'pdd' || b.field === 'tdd') {
     rs = await pool.query(
-      `UPDATE cases SET tdd_status=$1,
-         tdd_date=COALESCE($2::date, CASE WHEN $1='ok' THEN current_date ELSE tdd_date END), updated_by=$3
+      `UPDATE cases SET pdd_status=$1,
+         pdd_date=COALESCE($2::date, CASE WHEN $1='ok' THEN current_date ELSE pdd_date END), updated_by=$3
        WHERE id=$4 AND deleted_at IS NULL RETURNING id`,
       [b.status, b.date ?? null, res.locals.user.id, id],
     );
@@ -419,7 +421,7 @@ r.patch('/cases/:id/status', auth, staffOnly, h(async (req, res) => {
 
 r.get('/health', (_q, res) => { res.json({ ok: true, version: '2.2' }); });
 
-r.get('/reports/tdd', auth, h(async (req, res) => {
+const pddReportHandler = h(async (req, res) => {
   const range = z.enum(['daily', 'week', 'month', '90d', 'all']).default('month').parse(req.query.range);
   let dateClause = '';
   if (range === 'daily') dateClause = "AND created_at >= date_trunc('day', now())";
@@ -430,8 +432,8 @@ r.get('/reports/tdd', auth, h(async (req, res) => {
   const row = (await pool.query(
     `SELECT
        count(*)::int AS total,
-       count(*) FILTER (WHERE tdd_status = 'ok')::int AS ok_count,
-       count(*) FILTER (WHERE tdd_status = 'pending')::int AS pending_count
+       count(*) FILTER (WHERE pdd_status = 'ok')::int AS ok_count,
+       count(*) FILTER (WHERE pdd_status = 'pending')::int AS pending_count
      FROM cases
      WHERE deleted_at IS NULL ${dateClause}`,
   )).rows[0] as { total: number; ok_count: number; pending_count: number };
@@ -449,15 +451,37 @@ r.get('/reports/tdd', auth, h(async (req, res) => {
       pendingPercent,
     },
   });
-}));
+});
 
-r.get('/users', auth, adminOnly, h(async (_q, res) => {
-  const rows = (await pool.query(
-    `SELECT id, name, username, email::text AS email, role, is_active, created_at
-     FROM users
-     ORDER BY created_at DESC`,
-  )).rows;
-  res.json({ data: rows.map(camelRow) });
+r.get('/reports/pdd', auth, pddReportHandler);
+r.get('/reports/tdd', auth, pddReportHandler);
+
+r.get('/users', auth, adminOnly, h(async (req, res) => {
+  const q = z.object({
+    search: z.string().trim().optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(10),
+  }).parse(req.query);
+  const args: unknown[] = [];
+  let where = 'TRUE';
+  if (q.search) {
+    const esc = q.search.replace(/[%_\\]/g, '\\$&');
+    args.push(`%${esc}%`);
+    where = `(name ILIKE $1 OR COALESCE(username,'') ILIKE $1 OR email::text ILIKE $1 OR role::text ILIKE $1)`;
+  }
+  const [countRes, rowsRes] = await Promise.all([
+    pool.query(`SELECT count(*)::int AS n FROM users WHERE ${where}`, args),
+    pool.query(
+      `SELECT id, name, username, email::text AS email, role, is_active, created_at
+       FROM users
+       WHERE ${where}
+       ORDER BY created_at DESC
+       LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+      [...args, q.limit, (q.page - 1) * q.limit],
+    ),
+  ]);
+  const total = countRes.rows[0].n as number;
+  res.json({ data: rowsRes.rows.map(camelRow), meta: { page: q.page, limit: q.limit, total } });
 }));
 
 r.patch('/users/:id/status', auth, adminOnly, h(async (req, res) => {

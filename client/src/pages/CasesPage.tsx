@@ -1,22 +1,23 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   api,
   camelKey,
   CaseRow,
+  createPageCache,
   INSURANCE_TRANSFER_STATUSES,
   INSURANCE_TYPES,
   InsuranceTransferStatus,
   InsuranceType,
   Lookups,
+  PddStatus,
   Status,
   STATUSES,
-  TddStatus,
   WORK_ITEMS,
 } from '../api';
-import { ConfirmModal } from '../components/ConfirmModal';
 import { StatusPill } from '../components/StatusPill';
 
 const CaseFormModal = lazy(() => import('./CaseFormModal').then((m) => ({ default: m.CaseFormModal })));
+const ConfirmModal = lazy(() => import('../components/ConfirmModal').then((m) => ({ default: m.ConfirmModal })));
 
 const PAGE_SIZE = 10;
 
@@ -29,7 +30,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
   const [query, setQuery] = useState('');
   const [field, setField] = useState('');
   const [status, setStatus] = useState('');
-  const [tddFilter, setTddFilter] = useState('');
+  const [pddFilter, setPddFilter] = useState('');
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -40,13 +41,19 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
   const [deleting, setDeleting] = useState<CaseRow | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [lookups, setLookups] = useState<Lookups>({ financeCompanies: [], rtoAgents: [], dealers: [] });
+  const lookupsLoaded = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const cache = useMemo(() => createPageCache<{ data: CaseRow[]; total: number }>(), []);
 
   useEffect(() => {
+    if (!editing || lookupsLoaded.current) return;
     api<{ data: Lookups }>('/lookups')
-      .then((res) => setLookups(res.data))
+      .then((res) => {
+        setLookups(res.data);
+        lookupsLoaded.current = true;
+      })
       .catch(() => undefined);
-  }, []);
+  }, [editing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -61,20 +68,31 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
   }, []);
 
   useEffect(() => {
+    const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+    if (query.trim()) params.set('search', query.trim());
+    if (field && status) {
+      params.set('status_field', field);
+      params.set('status', status);
+    }
+    if (pddFilter) params.set('pdd_status', pddFilter);
+    const cacheKey = params.toString();
+
+    const cached = cache.get(cacheKey);
+    if (cached) {
+      setRows(cached.data);
+      setTotal(cached.total);
+      setLoading(false);
+      setError('');
+      return;
+    }
+
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
       setError('');
-      const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
-      if (query.trim()) params.set('search', query.trim());
-      if (field && status) {
-        params.set('status_field', field);
-        params.set('status', status);
-      }
-      if (tddFilter) params.set('tdd_status', tddFilter);
-
-      api<{ data: CaseRow[]; meta: { total: number } }>('/cases?' + params.toString(), { signal: ctrl.signal })
+      api<{ data: CaseRow[]; meta: { total: number } }>('/cases?' + cacheKey, { signal: ctrl.signal })
         .then((res) => {
+          cache.set(cacheKey, { data: res.data, total: res.meta.total });
           setRows(res.data);
           setTotal(res.meta.total);
         })
@@ -90,14 +108,18 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [query, field, status, tddFilter, page, tick]);
+  }, [query, field, status, pddFilter, page, tick, cache]);
 
-  const reload = () => setTick((n) => n + 1);
+  const reload = () => {
+    cache.clear();
+    setTick((n) => n + 1);
+  };
 
   const handleStatusChange = (id: string, workField: string, nextStatus: Status) => {
     const key = camelKey(workField) + 'Status';
     const prevRows = rows;
     setRows((cur) => cur.map((r) => (r.id === id ? { ...r, [key]: nextStatus } : r)));
+    cache.clear();
     api(`/cases/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ field: workField, status: nextStatus }),
@@ -109,14 +131,15 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
       });
   };
 
-  const handleTddChange = (id: string, nextTdd: TddStatus) => {
+  const handlePddChange = (id: string, nextPdd: PddStatus) => {
     const prevRows = rows;
-    setRows((cur) => cur.map((r) => (r.id === id ? { ...r, tddStatus: nextTdd } : r)));
+    setRows((cur) => cur.map((r) => (r.id === id ? { ...r, pddStatus: nextPdd } : r)));
+    cache.clear();
     api(`/cases/${id}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ field: 'tdd', status: nextTdd }),
+      body: JSON.stringify({ field: 'pdd', status: nextPdd }),
     })
-      .then(() => notify('TDD status updated'))
+      .then(() => notify('PDD status updated'))
       .catch((err: Error) => {
         setRows(prevRows);
         notify(err.message, 'error');
@@ -132,6 +155,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
     setRows((cur) =>
       cur.map((r) => (r.id === id ? { ...r, insuranceType, insuranceTransferStatus } : r)),
     );
+    cache.clear();
     api(`/cases/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ field: 'insurance', insuranceType, insuranceTransferStatus }),
@@ -160,12 +184,12 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
     setQuery('');
     setField('');
     setStatus('');
-    setTddFilter('');
+    setPddFilter('');
     setPage(1);
   };
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const hasFilter = Boolean(query.trim() || field || status || tddFilter);
+  const hasFilter = Boolean(query.trim() || field || status || pddFilter);
   const countLabel =
     field && status
       ? `${WORK_ITEMS.find((w) => w[0] === field)?.[1]} · ${STATUSES.find((s) => s[0] === status)?.[1]}: ${total}`
@@ -176,7 +200,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
       <div className="page-header">
         <div>
           <h1 className="page-title">RTO Cases</h1>
-          <p className="page-subtitle">Track vehicle finance NOCs, HP entries, name transfers, TDD, and insurance.</p>
+          <p className="page-subtitle">Track vehicle finance NOCs, HP entries, name transfers, PDD, and insurance.</p>
         </div>
         {isStaff ? (
           <button className="btn btn-primary" onClick={() => setEditing('new')}>
@@ -254,16 +278,16 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
 
         <select
           className="select filter-select"
-          aria-label="Filter by TDD status"
-          value={tddFilter}
+          aria-label="Filter by PDD status"
+          value={pddFilter}
           onChange={(e) => {
-            setTddFilter(e.target.value);
+            setPddFilter(e.target.value);
             setPage(1);
           }}
         >
-          <option value="">All TDD</option>
-          <option value="ok">TDD: OK</option>
-          <option value="pending">TDD: Pending</option>
+          <option value="">All PDD</option>
+          <option value="ok">PDD: OK</option>
+          <option value="pending">PDD: Pending</option>
         </select>
 
         {hasFilter && (
@@ -309,7 +333,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
                   {WORK_ITEMS.map(([k, label]) => (
                     <th key={k}>{label}</th>
                   ))}
-                  <th>TDD</th>
+                  <th>PDD</th>
                   <th>Insurance</th>
                   <th>Updated</th>
                   {isStaff && <th className="col-actions-head">Actions</th>}
@@ -388,24 +412,24 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
                           );
                         })}
 
-                        <td data-label="TDD">
+                        <td data-label="PDD">
                           <span
-                            className={`status-pill-wrap ${row.tddStatus === 'ok' ? 'done' : 'pending'} ${!isStaff ? 'status-pill-readonly' : ''}`}
-                            title={row.tddDate ? `Date: ${row.tddDate}` : undefined}
+                            className={`status-pill-wrap ${row.pddStatus === 'ok' ? 'done' : 'pending'} ${!isStaff ? 'status-pill-readonly' : ''}`}
+                            title={row.pddDate ? `Date: ${row.pddDate}` : undefined}
                           >
-                            <span className={`status-dot ${row.tddStatus === 'ok' ? 'done' : 'pending'}`} />
+                            <span className={`status-dot ${row.pddStatus === 'ok' ? 'done' : 'pending'}`} />
                             {isStaff ? (
                               <select
                                 className="status-select"
-                                aria-label="TDD status"
-                                value={row.tddStatus}
-                                onChange={(e) => handleTddChange(row.id, e.target.value as TddStatus)}
+                                aria-label="PDD status"
+                                value={row.pddStatus}
+                                onChange={(e) => handlePddChange(row.id, e.target.value as PddStatus)}
                               >
                                 <option value="ok">OK</option>
                                 <option value="pending">Pending</option>
                               </select>
                             ) : (
-                              <span>{row.tddStatus === 'ok' ? 'OK' : 'Pending'}</span>
+                              <span>{row.pddStatus === 'ok' ? 'OK' : 'Pending'}</span>
                             )}
                           </span>
                         </td>
@@ -519,13 +543,15 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
       )}
 
       {deleting && (
-        <ConfirmModal
-          title="Delete case"
-          message={`Are you sure you want to delete case ${deleting.carNumber} (${deleting.customerName})?`}
-          busy={deleteBusy}
-          onConfirm={confirmDelete}
-          onCancel={() => setDeleting(null)}
-        />
+        <Suspense fallback={null}>
+          <ConfirmModal
+            title="Delete case"
+            message={`Are you sure you want to delete case ${deleting.carNumber} (${deleting.customerName})?`}
+            busy={deleteBusy}
+            onConfirm={confirmDelete}
+            onCancel={() => setDeleting(null)}
+          />
+        </Suspense>
       )}
     </>
   );

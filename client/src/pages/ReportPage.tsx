@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, ReportRange, TddReport, UserActivityReport } from '../api';
+import { api, PddReport, ReportRange, UserActivityReport } from '../api';
 
 const RANGES: [ReportRange, string][] = [
   ['daily', 'Daily (Today)'],
@@ -15,7 +15,7 @@ const USER_COLORS = ['#0f766e', '#2563eb', '#d97706', '#7c3aed', '#db2777', '#05
 
 export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
   const [range, setRange] = useState<ReportRange>('month');
-  const [report, setReport] = useState<TddReport | null>(null);
+  const [report, setReport] = useState<PddReport | null>(null);
   const [userStats, setUserStats] = useState<UserActivityReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -25,8 +25,8 @@ export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
     setLoading(true);
     setError('');
 
-    const reqs: [Promise<{ data: TddReport }>, Promise<{ data: UserActivityReport[] }> | null] = [
-      api<{ data: TddReport }>(`/reports/tdd?range=${range}`, { signal: ctrl.signal }),
+    const reqs: [Promise<{ data: PddReport }>, Promise<{ data: UserActivityReport[] }> | null] = [
+      api<{ data: PddReport }>(`/reports/pdd?range=${range}`, { signal: ctrl.signal }),
       isAdmin ? api<{ data: UserActivityReport[] }>(`/reports/users?range=${range}`, { signal: ctrl.signal }) : null,
     ];
 
@@ -72,11 +72,11 @@ export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
     <>
       <div className="page-header">
         <div>
-          <h1 className="page-title">{isAdmin ? 'Admin Analytics & TDD Report' : 'TDD Compliance Report'}</h1>
+          <h1 className="page-title">{isAdmin ? 'Admin Analytics & PDD Report' : 'PDD Compliance Report'}</h1>
           <p className="page-subtitle">
             {isAdmin
-              ? 'Monitor TDD completion and user-wise activity across your selected timeframe.'
-              : 'Monitor completed (OK) and pending TDD entries across your selected timeframe.'}
+              ? 'Monitor PDD completion and user-wise activity across your selected timeframe.'
+              : 'Monitor completed (OK) and pending PDD entries across your selected timeframe.'}
           </p>
         </div>
 
@@ -113,13 +113,13 @@ export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
           <div className="report-grid">
             <section className="report-card report-chart-card">
               <div className="report-card-header">
-                <h2 className="master-card-title">TDD Status Distribution</h2>
+                <h2 className="master-card-title">PDD Status Distribution</h2>
                 <span className="count-badge">{report.total} total</span>
               </div>
 
               <div className="donut-layout">
                 <div className="donut-wrap">
-                  <svg className="donut-svg" viewBox="0 0 180 180" aria-label="TDD completion circular chart">
+                  <svg className="donut-svg" viewBox="0 0 180 180" aria-label="PDD completion circular chart">
                     <circle className="donut-track" cx="90" cy="90" r={RADIUS} />
                     {report.total > 0 && (
                       <>
@@ -144,7 +144,7 @@ export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
                   </svg>
                   <div className="donut-center">
                     <span className="donut-percent mono">{report.okPercent}%</span>
-                    <span className="donut-caption">TDD OK</span>
+                    <span className="donut-caption">PDD OK</span>
                   </div>
                 </div>
 
@@ -152,7 +152,7 @@ export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
                   <div className="legend-item">
                     <span className="legend-dot legend-dot-ok" />
                     <div>
-                      <div className="legend-title">Completed (TDD OK)</div>
+                      <div className="legend-title">Completed (PDD OK)</div>
                       <div className="legend-sub mono">
                         {report.okCount} entries ({report.okPercent}%)
                       </div>
@@ -162,7 +162,7 @@ export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
                   <div className="legend-item">
                     <span className="legend-dot legend-dot-pending" />
                     <div>
-                      <div className="legend-title">Pending (TDD Pending)</div>
+                      <div className="legend-title">Pending (PDD Pending)</div>
                       <div className="legend-sub mono">
                         {report.pendingCount} entries ({report.pendingPercent}%)
                       </div>
@@ -180,13 +180,13 @@ export function ReportPage({ isAdmin = false }: { isAdmin?: boolean }) {
               </div>
 
               <div className="kpi-card kpi-card-ok">
-                <span className="kpi-label">Completed (TDD OK)</span>
+                <span className="kpi-label">Completed (PDD OK)</span>
                 <span className="kpi-value mono">{report.okCount}</span>
                 <span className="kpi-hint">{report.okPercent}% of total cases</span>
               </div>
 
               <div className="kpi-card kpi-card-pending">
-                <span className="kpi-label">Pending (TDD Pending)</span>
+                <span className="kpi-label">Pending (PDD Pending)</span>
                 <span className="kpi-value mono">{report.pendingCount}</span>
                 <span className="kpi-hint">{report.pendingPercent}% awaiting completion</span>
               </div>
