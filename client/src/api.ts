@@ -111,7 +111,7 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
     if (res.status === 401 && !path.startsWith('/auth/')) {
       unauthorizedHandler?.();
     }
-    throw new ApiError(json.error?.message ?? 'Request failed', json.error?.fields, res.status);
+    throw new ApiError(json.error?.message ?? `Request failed (${res.status})`, json.error?.fields, res.status);
   }
   return json as T;
 }

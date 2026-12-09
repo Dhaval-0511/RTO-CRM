@@ -95,27 +95,32 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
   const reload = () => setTick((n) => n + 1);
 
   const handleStatusChange = (id: string, workField: string, nextStatus: Status) => {
+    const key = camelKey(workField) + 'Status';
+    const prevRows = rows;
+    setRows((cur) => cur.map((r) => (r.id === id ? { ...r, [key]: nextStatus } : r)));
     api(`/cases/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ field: workField, status: nextStatus }),
     })
-      .then(() => {
-        notify('Status updated');
-        reload();
-      })
-      .catch((err: Error) => notify(err.message, 'error'));
+      .then(() => notify('Status updated'))
+      .catch((err: Error) => {
+        setRows(prevRows);
+        notify(err.message, 'error');
+      });
   };
 
   const handleTddChange = (id: string, nextTdd: TddStatus) => {
+    const prevRows = rows;
+    setRows((cur) => cur.map((r) => (r.id === id ? { ...r, tddStatus: nextTdd } : r)));
     api(`/cases/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ field: 'tdd', status: nextTdd }),
     })
-      .then(() => {
-        notify('TDD status updated');
-        reload();
-      })
-      .catch((err: Error) => notify(err.message, 'error'));
+      .then(() => notify('TDD status updated'))
+      .catch((err: Error) => {
+        setRows(prevRows);
+        notify(err.message, 'error');
+      });
   };
 
   const handleInsuranceChange = (
@@ -123,15 +128,19 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
     insuranceType: InsuranceType,
     insuranceTransferStatus: InsuranceTransferStatus | null,
   ) => {
+    const prevRows = rows;
+    setRows((cur) =>
+      cur.map((r) => (r.id === id ? { ...r, insuranceType, insuranceTransferStatus } : r)),
+    );
     api(`/cases/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ field: 'insurance', insuranceType, insuranceTransferStatus }),
     })
-      .then(() => {
-        notify('Insurance updated');
-        reload();
-      })
-      .catch((err: Error) => notify(err.message, 'error'));
+      .then(() => notify('Insurance updated'))
+      .catch((err: Error) => {
+        setRows(prevRows);
+        notify(err.message, 'error');
+      });
   };
 
   const confirmDelete = () => {

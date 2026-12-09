@@ -47,8 +47,9 @@ async function tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
   catch (e) { await c.query('ROLLBACK'); throw e; }
   finally { c.release(); }
 }
-async function audit(userId: string, entity: string, id: string | number, action: 'create' | 'update' | 'delete', changes: unknown): Promise<void> {
-  await pool.query('INSERT INTO audit_logs(user_id,entity,entity_id,action,changes) VALUES($1,$2,$3,$4,$5)', [userId, entity, id, action, JSON.stringify(changes ?? null)]);
+function logAudit(userId: string, entity: string, id: string | number, action: 'create' | 'update' | 'delete', changes: unknown): void {
+  pool.query('INSERT INTO audit_logs(user_id,entity,entity_id,action,changes) VALUES($1,$2,$3,$4,$5)', [userId, entity, id, action, JSON.stringify(changes ?? null)])
+    .catch((err) => console.error('audit_error', err));
 }
 const idOf = (req: Request): number => z.coerce.number().int().positive().parse(req.params.id);
 const fields = (o: Record<string, unknown>): [string[], unknown[]] => {
@@ -147,7 +148,7 @@ r.post('/auth/signup', loginLimit, h(async (req, res) => {
     }
     throw e;
   }
-  await audit(u.id, 'users', u.id, 'create', { username: u.username, email: u.email, role: u.role });
+  logAudit(u.id, 'users', u.id, 'create', { username: u.username, email: u.email, role: u.role });
   const exp = issueSession(res, u);
   res.status(201).json({ data: { id: u.id, name: u.name, username: u.username, email: u.email, role: u.role, exp } });
 }));
@@ -167,7 +168,7 @@ r.post('/auth/reset-password', loginLimit, h(async (req, res) => {
   if (!u) throw new HttpError(404, 'not_found', 'No active account found with that username or email');
   const hash = await bcrypt.hash(b.newPassword, 12);
   await pool.query('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, u.id]);
-  await audit(u.id, 'users', u.id, 'update', { passwordReset: true });
+  logAudit(u.id, 'users', u.id, 'update', { passwordReset: true });
   res.json({ data: true });
 }));
 
@@ -208,7 +209,7 @@ r.patch('/auth/profile', auth, h(async (req, res) => {
     }
     throw e;
   }
-  await audit(u.id, 'users', u.id, 'update', { name: u.name, username: u.username, email: u.email });
+  logAudit(u.id, 'users', u.id, 'update', { name: u.name, username: u.username, email: u.email });
   const exp = issueSession(res, u);
   res.json({ data: { id: u.id, name: u.name, username: u.username, email: u.email, role: u.role, exp } });
 }));
@@ -255,14 +256,17 @@ for (const [p, table, hasCity] of MASTERS) {
         ? `(name ILIKE $1 OR COALESCE(phone,'') ILIKE $1 OR COALESCE(city,'') ILIKE $1)`
         : `(name ILIKE $1 OR COALESCE(phone,'') ILIKE $1)`;
     }
-    const total = (await pool.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${where}`, args)).rows[0].n as number;
     const limit = q.limit ?? (q.page ? 6 : 1000);
     const page = q.page ?? 1;
-    const rows = (await pool.query(
-      `SELECT ${cols} FROM ${table} WHERE ${where} ORDER BY name LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
-      [...args, limit, (page - 1) * limit],
-    )).rows;
-    res.json({ data: rows.map(camelRow), meta: { page, limit, total } });
+    const [countRes, rowsRes] = await Promise.all([
+      pool.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${where}`, args),
+      pool.query(
+        `SELECT ${cols} FROM ${table} WHERE ${where} ORDER BY name LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+        [...args, limit, (page - 1) * limit],
+      ),
+    ]);
+    const total = countRes.rows[0].n as number;
+    res.json({ data: rowsRes.rows.map(camelRow), meta: { page, limit, total } });
   }));
 
   r.post('/' + p, auth, staffOnly, h(async (req, res) => {
@@ -270,7 +274,7 @@ for (const [p, table, hasCity] of MASTERS) {
     const row = hasCity
       ? (await pool.query(`INSERT INTO ${table}(name,phone,city) VALUES($1,$2,$3) RETURNING ${cols}`, [b.name, b.phone ?? null, b.city ?? null])).rows[0]
       : (await pool.query(`INSERT INTO ${table}(name,phone) VALUES($1,$2) RETURNING ${cols}`, [b.name, b.phone ?? null])).rows[0];
-    await audit(res.locals.user.id, table, row.id, 'create', b);
+    logAudit(res.locals.user.id, table, row.id, 'create', b);
     res.status(201).json({ data: camelRow(row) });
   }));
 
@@ -282,7 +286,7 @@ for (const [p, table, hasCity] of MASTERS) {
       : (await pool.query(`UPDATE ${table} SET name=COALESCE($1,name),phone=COALESCE($2,phone),is_active=COALESCE($3,is_active) WHERE id=$4 RETURNING ${cols}`,
           [b.name ?? null, b.phone ?? null, b.isActive ?? null, idOf(req)])).rows[0];
     if (!row) throw new HttpError(404, 'not_found', 'Not found');
-    await audit(res.locals.user.id, table, row.id, 'update', b);
+    logAudit(res.locals.user.id, table, row.id, 'update', b);
     res.json({ data: camelRow(row) });
   }));
 }
@@ -303,10 +307,13 @@ r.get('/cases', auth, h(async (req, res) => {
   if (p.status_field && p.status) { a.push(p.status); w.push(`c.${p.status_field}_status=$${a.length}`); }
   if (p.tdd_status) { a.push(p.tdd_status); w.push(`c.tdd_status=$${a.length}`); }
   const where = w.join(' AND ');
-  const total = (await pool.query(`SELECT count(*)::int AS n ${FROM} WHERE ${where}`, a)).rows[0].n as number;
-  const rows = (await pool.query(`SELECT ${COLS} ${FROM} WHERE ${where} ORDER BY c.updated_at DESC LIMIT $${a.length + 1} OFFSET $${a.length + 2}`,
-    [...a, p.limit, (p.page - 1) * p.limit])).rows;
-  res.json({ data: rows.map(camelRow), meta: { page: p.page, limit: p.limit, total } });
+  const [countRes, rowsRes] = await Promise.all([
+    pool.query(`SELECT count(*)::int AS n ${FROM} WHERE ${where}`, a),
+    pool.query(`SELECT ${COLS} ${FROM} WHERE ${where} ORDER BY c.updated_at DESC LIMIT $${a.length + 1} OFFSET $${a.length + 2}`,
+      [...a, p.limit, (p.page - 1) * p.limit]),
+  ]);
+  const total = countRes.rows[0].n as number;
+  res.json({ data: rowsRes.rows.map(camelRow), meta: { page: p.page, limit: p.limit, total } });
 }));
 
 r.get('/cases/:id', auth, h(async (req, res) => {
@@ -326,7 +333,7 @@ r.post('/cases', auth, staffOnly, h(async (req, res) => {
       [cu.rows[0].id, uid, ...vals]);
     return ins.rows[0].id as string;
   });
-  await audit(uid, 'cases', id, 'create', req.body);
+  logAudit(uid, 'cases', id, 'create', req.body);
   res.status(201).json({ data: { id } });
 }));
 
@@ -341,7 +348,7 @@ r.patch('/cases/:id', auth, staffOnly, h(async (req, res) => {
     await c.query('UPDATE customers SET name=COALESCE($1,name),phone=COALESCE($2,phone) WHERE id=$3', [customerName ?? null, customerPhone ?? null, cur.rows[0].customer_id]);
     await c.query(`UPDATE cases SET updated_by=$1${cols.map((x, i) => `,${x}=$${i + 3}`).join('')} WHERE id=$2`, [uid, id, ...vals]);
   });
-  await audit(uid, 'cases', id, 'update', req.body);
+  logAudit(uid, 'cases', id, 'update', req.body);
   res.json({ data: { id } });
 }));
 
@@ -377,9 +384,11 @@ r.patch('/cases/:id/status', auth, staffOnly, h(async (req, res) => {
     );
   }
   if (!rs.rowCount) throw new HttpError(404, 'not_found', 'Case not found');
-  await audit(res.locals.user.id, 'cases', id, 'update', b);
+  logAudit(res.locals.user.id, 'cases', id, 'update', b);
   res.json({ data: { id } });
 }));
+
+r.get('/health', (_q, res) => { res.json({ ok: true, version: '2.2' }); });
 
 r.get('/reports/tdd', auth, h(async (req, res) => {
   const range = z.enum(['daily', 'week', 'month', '90d', 'all']).default('month').parse(req.query.range);
@@ -417,7 +426,7 @@ r.delete('/cases/:id', auth, staffOnly, h(async (req, res) => {
   const id = idOf(req);
   const rs = await pool.query('UPDATE cases SET deleted_at=now(),updated_by=$2 WHERE id=$1 AND deleted_at IS NULL', [id, res.locals.user.id]);
   if (!rs.rowCount) throw new HttpError(404, 'not_found', 'Case not found');
-  await audit(res.locals.user.id, 'cases', id, 'delete', null);
+  logAudit(res.locals.user.id, 'cases', id, 'delete', null);
   res.json({ data: true });
 }));
 
