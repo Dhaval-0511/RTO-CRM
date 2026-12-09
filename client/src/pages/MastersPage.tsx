@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { api, Master } from '../api';
+import { ConfirmModal } from '../components/ConfirmModal';
 
 type MastersPageProps = {
   isStaff: boolean;
@@ -24,7 +25,7 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
           <MasterCard
             title="Finance Companies"
             path="/finance-companies"
-            pageSize={10}
+            pageSize={15}
             hasCity={false}
             isStaff={isStaff}
             notify={notify}
@@ -79,6 +80,8 @@ function MasterCard({
   const [editId, setEditId] = useState<string | null>(null);
   const [draft, setDraft] = useState({ name: '', phone: '', city: '' });
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<Master | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -144,6 +147,19 @@ function MasterCard({
         setTick((n) => n + 1);
       })
       .catch((err: Error) => notify(err.message, 'error'));
+  };
+
+  const confirmDelete = () => {
+    if (!deleting) return;
+    setDeleteBusy(true);
+    api(`${path}/${deleting.id}`, { method: 'DELETE' })
+      .then(() => {
+        notify(`Deleted ${deleting.name}`);
+        setDeleting(null);
+        setTick((n) => n + 1);
+      })
+      .catch((err: Error) => notify(err.message, 'error'))
+      .finally(() => setDeleteBusy(false));
   };
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -282,6 +298,9 @@ function MasterCard({
                         <button className="action-link" onClick={() => toggleActive(m)}>
                           {m.isActive ? 'Deactivate' : 'Activate'}
                         </button>
+                        <button className="action-link action-link-danger" onClick={() => setDeleting(m)}>
+                          Delete
+                        </button>
                       </div>
                     </td>
                   )}
@@ -305,6 +324,16 @@ function MasterCard({
           </button>
         </div>
       </div>
+
+      {deleting && (
+        <ConfirmModal
+          title={`Delete ${title.slice(0, -1)}`}
+          message={`Are you sure you want to delete "${deleting.name}"?`}
+          busy={deleteBusy}
+          onConfirm={confirmDelete}
+          onCancel={() => setDeleting(null)}
+        />
+      )}
     </section>
   );
 }

@@ -289,6 +289,21 @@ for (const [p, table, hasCity] of MASTERS) {
     logAudit(res.locals.user.id, table, row.id, 'update', b);
     res.json({ data: camelRow(row) });
   }));
+
+  r.delete('/' + p + '/:id', auth, staffOnly, h(async (req, res) => {
+    const id = idOf(req);
+    try {
+      const rs = await pool.query(`DELETE FROM ${table} WHERE id=$1 RETURNING id`, [id]);
+      if (!rs.rowCount) throw new HttpError(404, 'not_found', 'Not found');
+    } catch (e) {
+      if ((e as { code?: string }).code === '23503') {
+        throw new HttpError(409, 'in_use', 'Cannot delete because it is used in existing cases. Deactivate it instead.');
+      }
+      throw e;
+    }
+    logAudit(res.locals.user.id, table, id, 'delete', null);
+    res.json({ data: true });
+  }));
 }
 
 r.get('/cases', auth, h(async (req, res) => {
