@@ -4,10 +4,11 @@ import { ConfirmModal } from '../components/ConfirmModal';
 
 type MastersPageProps = {
   isStaff: boolean;
+  isAdmin: boolean;
   notify: (message: string, type?: 'info' | 'error') => void;
 };
 
-export function MastersPage({ isStaff, notify }: MastersPageProps) {
+export function MastersPage({ isStaff, isAdmin, notify }: MastersPageProps) {
   return (
     <>
       <div className="page-header">
@@ -17,7 +18,7 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
             Manage banks, NBFCs, RTO agents, and vehicle dealers available when creating or updating cases.
           </p>
         </div>
-        {!isStaff && <span className="monitoring-badge">Monitoring mode (Read-only)</span>}
+        {!isStaff && <span className="monitoring-badge">Admin · Monitoring &amp; Delete</span>}
       </div>
 
       <div className="masters-split">
@@ -28,6 +29,7 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
             pageSize={15}
             hasCity={false}
             isStaff={isStaff}
+            isAdmin={isAdmin}
             notify={notify}
           />
         </div>
@@ -39,6 +41,7 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
             pageSize={5}
             hasCity={true}
             isStaff={isStaff}
+            isAdmin={isAdmin}
             notify={notify}
           />
           <MasterCard
@@ -47,6 +50,7 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
             pageSize={5}
             hasCity={true}
             isStaff={isStaff}
+            isAdmin={isAdmin}
             notify={notify}
           />
         </div>
@@ -61,6 +65,7 @@ function MasterCard({
   pageSize,
   hasCity,
   isStaff,
+  isAdmin,
   notify,
 }: {
   title: string;
@@ -68,6 +73,7 @@ function MasterCard({
   pageSize: number;
   hasCity: boolean;
   isStaff: boolean;
+  isAdmin: boolean;
   notify: (message: string, type?: 'info' | 'error') => void;
 }) {
   const [rows, setRows] = useState<Master[]>([]);
@@ -263,7 +269,7 @@ function MasterCard({
                 <th>Phone</th>
                 {hasCity && <th>City</th>}
                 <th>Status</th>
-                {isStaff && <th className="col-actions-head">Actions</th>}
+                {(isStaff || isAdmin) && <th className="col-actions-head">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -283,24 +289,30 @@ function MasterCard({
                       {m.isActive ? 'Active' : 'Inactive'}
                     </span>
                   </td>
-                  {isStaff && (
+                  {(isStaff || isAdmin) && (
                     <td data-label="Actions">
                       <div className="row-actions">
-                        <button
-                          className="action-link"
-                          onClick={() => {
-                            setEditId(m.id);
-                            setDraft({ name: m.name, phone: m.phone ?? '', city: m.city ?? '' });
-                          }}
-                        >
-                          Edit
-                        </button>
-                        <button className="action-link" onClick={() => toggleActive(m)}>
-                          {m.isActive ? 'Deactivate' : 'Activate'}
-                        </button>
-                        <button className="action-link action-link-danger" onClick={() => setDeleting(m)}>
-                          Delete
-                        </button>
+                        {isStaff && (
+                          <>
+                            <button
+                              className="action-link"
+                              onClick={() => {
+                                setEditId(m.id);
+                                setDraft({ name: m.name, phone: m.phone ?? '', city: m.city ?? '' });
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button className="action-link" onClick={() => toggleActive(m)}>
+                              {m.isActive ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </>
+                        )}
+                        {isAdmin && (
+                          <button className="action-link action-link-danger" onClick={() => setDeleting(m)}>
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   )}

@@ -1863,3 +1863,100 @@ button:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   Admin User-Wise Report Charts (Bar Graph & User Share Donut)
+   ========================================================================== */
+.report-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.bar-chart-list {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bar-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.bar-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bar-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.bar-swatch-create,
+.bar-seg-create {
+  background: var(--status-done-dot);
+}
+
+.bar-swatch-update,
+.bar-seg-update {
+  background: var(--status-progress-dot);
+}
+
+.bar-swatch-delete,
+.bar-seg-delete {
+  background: var(--danger);
+}
+
+.bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bar-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.bar-user-name {
+  font-weight: 600;
+}
+
+.bar-user-total {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.bar-track {
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  overflow: hidden;
+  display: flex;
+}
+
+.bar-seg {
+  height: 100%;
+  transition: width 0.35s ease;
+}
+
+.donut-segment-user {
+  fill: none;
+  stroke-width: 20;
+  stroke-linecap: butt;
+  transition: stroke-dasharray 0.45s ease, stroke-dashoffset 0.45s ease;
+}

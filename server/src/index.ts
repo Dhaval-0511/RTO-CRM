@@ -32,6 +32,8 @@ const auth: RequestHandler = (req, res, next) => {
 };
 const staffOnly: RequestHandler = (_q, res, next) =>
   res.locals.user.role === 'staff' ? next() : next(new HttpError(403, 'forbidden', 'Admin is view-only (monitoring)'));
+const adminOnly: RequestHandler = (_q, res, next) =>
+  res.locals.user.role === 'admin' ? next() : next(new HttpError(403, 'forbidden', 'Admin access required'));
 
 const hits = new Map<string, { n: number; t: number }>();
 const loginLimit: RequestHandler = (req, _r, next) => {
@@ -290,7 +292,7 @@ for (const [p, table, hasCity] of MASTERS) {
     res.json({ data: camelRow(row) });
   }));
 
-  r.delete('/' + p + '/:id', auth, staffOnly, h(async (req, res) => {
+  r.delete('/' + p + '/:id', auth, adminOnly, h(async (req, res) => {
     const id = idOf(req);
     try {
       const rs = await pool.query(`DELETE FROM ${table} WHERE id=$1 RETURNING id`, [id]);
@@ -435,6 +437,58 @@ r.get('/reports/tdd', auth, h(async (req, res) => {
       pendingPercent,
     },
   });
+}));
+
+r.get('/users', auth, adminOnly, h(async (_q, res) => {
+  const rows = (await pool.query(
+    `SELECT id, name, username, email::text AS email, role, is_active, created_at
+     FROM users
+     ORDER BY created_at DESC`,
+  )).rows;
+  res.json({ data: rows.map(camelRow) });
+}));
+
+r.patch('/users/:id/status', auth, adminOnly, h(async (req, res) => {
+  const id = idOf(req);
+  if (String(id) === String(res.locals.user.id)) {
+    throw new HttpError(400, 'cannot_modify_self', 'You cannot deactivate your own admin account');
+  }
+  const b = z.object({ isActive: z.boolean() }).parse(req.body);
+  const row = (await pool.query(
+    `UPDATE users SET is_active=$1 WHERE id=$2 RETURNING id, name, username, email::text AS email, role, is_active, created_at`,
+    [b.isActive, id],
+  )).rows[0];
+  if (!row) throw new HttpError(404, 'not_found', 'User not found');
+  logAudit(res.locals.user.id, 'users', id, 'update', { isActive: b.isActive });
+  res.json({ data: camelRow(row) });
+}));
+
+r.get('/reports/users', auth, adminOnly, h(async (req, res) => {
+  const range = z.enum(['daily', 'week', 'month', '90d', 'all']).default('month').parse(req.query.range);
+  let dateClause = '';
+  if (range === 'daily') dateClause = "AND a.created_at >= date_trunc('day', now())";
+  else if (range === 'week') dateClause = "AND a.created_at >= now() - interval '7 days'";
+  else if (range === 'month') dateClause = "AND a.created_at >= now() - interval '30 days'";
+  else if (range === '90d') dateClause = "AND a.created_at >= now() - interval '90 days'";
+
+  const rows = (await pool.query(
+    `SELECT
+       u.id,
+       u.name,
+       u.username,
+       u.role,
+       u.is_active,
+       count(a.id) FILTER (WHERE a.action = 'create')::int AS created_count,
+       count(a.id) FILTER (WHERE a.action = 'update')::int AS updated_count,
+       count(a.id) FILTER (WHERE a.action = 'delete')::int AS deleted_count,
+       count(a.id)::int AS total_actions
+     FROM users u
+     LEFT JOIN audit_logs a ON a.user_id = u.id ${dateClause}
+     GROUP BY u.id, u.name, u.username, u.role, u.is_active
+     ORDER BY total_actions DESC, u.name ASC`,
+  )).rows;
+
+  res.json({ data: rows.map(camelRow) });
 }));
 
 r.delete('/cases/:id', auth, staffOnly, h(async (req, res) => {

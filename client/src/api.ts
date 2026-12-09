@@ -55,6 +55,28 @@ export type TddReport = {
   pendingPercent: number;
 };
 
+export type AdminUser = {
+  id: string;
+  name: string;
+  username: string | null;
+  email: string;
+  role: 'admin' | 'staff';
+  isActive: boolean;
+  createdAt: string;
+};
+
+export type UserActivityReport = {
+  id: string;
+  name: string;
+  username: string | null;
+  role: 'admin' | 'staff';
+  isActive: boolean;
+  createdCount: number;
+  updatedCount: number;
+  deletedCount: number;
+  totalActions: number;
+};
+
 export const WORK_ITEMS: [string, string][] = [
   ['finance_noc', 'Finance NOC'],
   ['hp_cancel', 'HP Cancel'],

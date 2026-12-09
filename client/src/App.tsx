@@ -7,13 +7,14 @@ const CasesPage = lazy(() => import('./pages/CasesPage').then((m) => ({ default:
 const MastersPage = lazy(() => import('./pages/MastersPage').then((m) => ({ default: m.MastersPage })));
 const ReportPage = lazy(() => import('./pages/ReportPage').then((m) => ({ default: m.ReportPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
 
-type View = 'cases' | 'masters' | 'report' | 'profile';
+type View = 'cases' | 'masters' | 'report' | 'users' | 'profile';
 
 export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [view, setView] = useState<View>('cases');
-  const [prevView, setPrevView] = useState<'cases' | 'masters' | 'report'>('cases');
+  const [prevView, setPrevView] = useState<'cases' | 'masters' | 'report' | 'users'>('cases');
   const [menuOpen, setMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -137,6 +138,14 @@ export default function App() {
             >
               Report
             </button>
+            {!isStaff && (
+              <button
+                className={`nav-tab ${view === 'users' ? 'active' : ''}`}
+                onClick={() => openView('users')}
+              >
+                Users
+              </button>
+            )}
           </nav>
 
           <div className="topbar-user" ref={menuRef}>
@@ -186,8 +195,9 @@ export default function App() {
           }
         >
           {view === 'cases' && <CasesPage isStaff={isStaff} notify={notify} />}
-          {view === 'masters' && <MastersPage isStaff={isStaff} notify={notify} />}
-          {view === 'report' && <ReportPage />}
+          {view === 'masters' && <MastersPage isStaff={isStaff} isAdmin={!isStaff} notify={notify} />}
+          {view === 'report' && <ReportPage isAdmin={!isStaff} />}
+          {view === 'users' && !isStaff && <UsersPage currentUserId={user.id} notify={notify} />}
           {view === 'profile' && (
             <ProfilePage
               user={user}
