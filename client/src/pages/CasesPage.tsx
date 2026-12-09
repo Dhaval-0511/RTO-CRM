@@ -289,7 +289,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
       ) : (
         <div className="table-card">
           <div className="table-scroll">
-            <table className="data-table">
+            <table className="data-table data-table-compact cases-table">
               <thead>
                 <tr>
                   <th>Customer</th>
@@ -406,7 +406,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
                             {isStaff ? (
                               <>
                                 <select
-                                  className="ins-select"
+                                  className={`ins-select ins-type-${row.insuranceType}`}
                                   aria-label="Insurance type"
                                   value={row.insuranceType}
                                   onChange={(e) => {
@@ -482,7 +482,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
 
       <div className="pager">
         <span>
-          Page {page} of {pages}
+          Showing {total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1}–{Math.min(total, page * PAGE_SIZE)} of {total} · Page {page} of {pages}
         </span>
         <div className="pager-controls">
           <button className="btn btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>

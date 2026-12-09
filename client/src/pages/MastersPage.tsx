@@ -6,8 +6,6 @@ type MastersPageProps = {
   notify: (message: string, type?: 'info' | 'error') => void;
 };
 
-const PAGE_SIZE = 6;
-
 export function MastersPage({ isStaff, notify }: MastersPageProps) {
   return (
     <>
@@ -21,10 +19,36 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
         {!isStaff && <span className="monitoring-badge">Monitoring mode (Read-only)</span>}
       </div>
 
-      <div className="masters-grid-3">
-        <MasterCard title="Finance Companies" path="/finance-companies" hasCity={false} isStaff={isStaff} notify={notify} />
-        <MasterCard title="RTO Agents" path="/rto-agents" hasCity={true} isStaff={isStaff} notify={notify} />
-        <MasterCard title="Dealers" path="/dealers" hasCity={true} isStaff={isStaff} notify={notify} />
+      <div className="masters-split">
+        <div className="masters-left">
+          <MasterCard
+            title="Finance Companies"
+            path="/finance-companies"
+            pageSize={10}
+            hasCity={false}
+            isStaff={isStaff}
+            notify={notify}
+          />
+        </div>
+
+        <div className="masters-right">
+          <MasterCard
+            title="RTO Agents"
+            path="/rto-agents"
+            pageSize={5}
+            hasCity={true}
+            isStaff={isStaff}
+            notify={notify}
+          />
+          <MasterCard
+            title="Dealers"
+            path="/dealers"
+            pageSize={5}
+            hasCity={true}
+            isStaff={isStaff}
+            notify={notify}
+          />
+        </div>
       </div>
     </>
   );
@@ -33,12 +57,14 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
 function MasterCard({
   title,
   path,
+  pageSize,
   hasCity,
   isStaff,
   notify,
 }: {
   title: string;
   path: string;
+  pageSize: number;
   hasCity: boolean;
   isStaff: boolean;
   notify: (message: string, type?: 'info' | 'error') => void;
@@ -58,10 +84,10 @@ function MasterCard({
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
-      const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+      const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
       if (search.trim()) params.set('search', search.trim());
 
-      api<{ data: Master[]; meta: { total: number } }>(`${path}?${params.toString()}`, { signal: ctrl.signal })
+      api<{ data: Master[]; meta?: { total: number } }>(`${path}?${params.toString()}`, { signal: ctrl.signal })
         .then((res) => {
           setRows(res.data);
           setTotal(res.meta?.total ?? res.data.length);
@@ -79,7 +105,7 @@ function MasterCard({
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [path, page, search, tick]);
+  }, [path, page, pageSize, search, tick]);
 
   const resetForm = () => {
     setEditId(null);
@@ -120,7 +146,9 @@ function MasterCard({
       .catch((err: Error) => notify(err.message, 'error'));
   };
 
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const startIdx = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endIdx = Math.min(total, page * pageSize);
 
   return (
     <section className="master-card">
@@ -212,7 +240,7 @@ function MasterCard({
         </div>
       ) : (
         <div className="table-scroll">
-          <table className="data-table">
+          <table className="data-table data-table-compact">
             <thead>
               <tr>
                 <th>Name</th>
@@ -266,7 +294,7 @@ function MasterCard({
 
       <div className="master-pager">
         <span>
-          Page {page} of {pages}
+          Showing {startIdx}–{endIdx} of {total} · Page {page} of {pages}
         </span>
         <div className="pager-controls">
           <button type="button" className="btn btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>

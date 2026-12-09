@@ -1776,3 +1776,90 @@ button:focus-visible {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   V2.1 Layout & Table Refinements
+   ========================================================================== */
+.masters-split {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.masters-left,
+.masters-right {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.data-table-compact th {
+  padding: 9px 8px;
+  font-size: 11px;
+}
+
+.data-table-compact td {
+  padding: 8px 8px;
+  font-size: 13px;
+}
+
+.cases-table td {
+  white-space: nowrap;
+}
+
+.cases-table .customer-cell {
+  min-width: 120px;
+}
+
+.cases-table .status-pill-wrap {
+  padding: 3px 7px;
+  font-size: 11.5px;
+  gap: 5px;
+}
+
+.cases-table .status-select {
+  font-size: 11.5px;
+}
+
+.ins-select {
+  height: 26px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ins-type-old {
+  background: var(--status-na-bg);
+  color: var(--status-na-fg);
+}
+
+.ins-type-new {
+  background: var(--status-done-bg);
+  color: var(--status-done-fg);
+}
+
+.ins-type-transfer {
+  background: var(--status-progress-bg);
+  color: var(--status-progress-fg);
+}
+
+.ins-sub-select {
+  height: 26px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (max-width: 1100px) {
+  .masters-split {
+    grid-template-columns: 1fr;
+  }
+}
