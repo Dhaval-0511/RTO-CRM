@@ -1,8 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
-import { api, camelKey, CaseRow, Lookups, Status, STATUSES, WORK_ITEMS } from '../api';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  api,
+  camelKey,
+  CaseRow,
+  INSURANCE_TRANSFER_STATUSES,
+  INSURANCE_TYPES,
+  InsuranceTransferStatus,
+  InsuranceType,
+  Lookups,
+  Status,
+  STATUSES,
+  TddStatus,
+  WORK_ITEMS,
+} from '../api';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { StatusPill } from '../components/StatusPill';
-import { CaseFormModal } from './CaseFormModal';
+
+const CaseFormModal = lazy(() => import('./CaseFormModal').then((m) => ({ default: m.CaseFormModal })));
+
+const PAGE_SIZE = 10;
 
 type CasesPageProps = {
   isStaff: boolean;
@@ -13,6 +29,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
   const [query, setQuery] = useState('');
   const [field, setField] = useState('');
   const [status, setStatus] = useState('');
+  const [tddFilter, setTddFilter] = useState('');
   const [page, setPage] = useState(1);
   const [rows, setRows] = useState<CaseRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -22,7 +39,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
   const [editing, setEditing] = useState<CaseRow | 'new' | null>(null);
   const [deleting, setDeleting] = useState<CaseRow | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const [lookups, setLookups] = useState<Lookups>({ financeCompanies: [], rtoAgents: [] });
+  const [lookups, setLookups] = useState<Lookups>({ financeCompanies: [], rtoAgents: [], dealers: [] });
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -44,25 +61,36 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
   }, []);
 
   useEffect(() => {
+    const ctrl = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
       setError('');
-      const params = new URLSearchParams({ page: String(page), limit: '25' });
+      const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
       if (query.trim()) params.set('search', query.trim());
       if (field && status) {
         params.set('status_field', field);
         params.set('status', status);
       }
-      api<{ data: CaseRow[]; meta: { total: number } }>('/cases?' + params.toString())
+      if (tddFilter) params.set('tdd_status', tddFilter);
+
+      api<{ data: CaseRow[]; meta: { total: number } }>('/cases?' + params.toString(), { signal: ctrl.signal })
         .then((res) => {
           setRows(res.data);
           setTotal(res.meta.total);
         })
-        .catch((err: Error) => setError(err.message))
-        .finally(() => setLoading(false));
+        .catch((err: Error) => {
+          if (err.name !== 'AbortError') setError(err.message);
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
     }, query ? 250 : 0);
-    return () => clearTimeout(timer);
-  }, [query, field, status, page, tick]);
+
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [query, field, status, tddFilter, page, tick]);
 
   const reload = () => setTick((n) => n + 1);
 
@@ -73,6 +101,34 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
     })
       .then(() => {
         notify('Status updated');
+        reload();
+      })
+      .catch((err: Error) => notify(err.message, 'error'));
+  };
+
+  const handleTddChange = (id: string, nextTdd: TddStatus) => {
+    api(`/cases/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ field: 'tdd', status: nextTdd }),
+    })
+      .then(() => {
+        notify('TDD status updated');
+        reload();
+      })
+      .catch((err: Error) => notify(err.message, 'error'));
+  };
+
+  const handleInsuranceChange = (
+    id: string,
+    insuranceType: InsuranceType,
+    insuranceTransferStatus: InsuranceTransferStatus | null,
+  ) => {
+    api(`/cases/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ field: 'insurance', insuranceType, insuranceTransferStatus }),
+    })
+      .then(() => {
+        notify('Insurance updated');
         reload();
       })
       .catch((err: Error) => notify(err.message, 'error'));
@@ -95,11 +151,12 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
     setQuery('');
     setField('');
     setStatus('');
+    setTddFilter('');
     setPage(1);
   };
 
-  const pages = Math.max(1, Math.ceil(total / 25));
-  const hasFilter = Boolean(query.trim() || field || status);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const hasFilter = Boolean(query.trim() || field || status || tddFilter);
   const countLabel =
     field && status
       ? `${WORK_ITEMS.find((w) => w[0] === field)?.[1]} · ${STATUSES.find((s) => s[0] === status)?.[1]}: ${total}`
@@ -110,7 +167,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
       <div className="page-header">
         <div>
           <h1 className="page-title">RTO Cases</h1>
-          <p className="page-subtitle">Track vehicle finance NOCs, HP entries, permits, and RTO agent progress.</p>
+          <p className="page-subtitle">Track vehicle finance NOCs, HP entries, name transfers, TDD, and insurance.</p>
         </div>
         {isStaff ? (
           <button className="btn btn-primary" onClick={() => setEditing('new')}>
@@ -128,7 +185,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
             ref={searchRef}
             className="input"
             value={query}
-            placeholder="Search customer, car no., bank, or agent"
+            placeholder="Search customer, car no., bank, agent, or dealer"
             aria-label="Search cases"
             onChange={(e) => {
               setQuery(e.target.value);
@@ -186,6 +243,20 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
           ))}
         </select>
 
+        <select
+          className="select filter-select"
+          aria-label="Filter by TDD status"
+          value={tddFilter}
+          onChange={(e) => {
+            setTddFilter(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">All TDD</option>
+          <option value="ok">TDD: OK</option>
+          <option value="pending">TDD: Pending</option>
+        </select>
+
         {hasFilter && (
           <button type="button" className="btn btn-ghost btn-sm" onClick={clearFilters}>
             Reset
@@ -197,7 +268,7 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
 
       {error ? (
         <div className="empty-state">
-          <p className="empty-title" style={{ color: 'var(--danger)' }}>Could not load cases</p>
+          <p className="empty-title error-title">Could not load cases</p>
           <p className="empty-desc">{error}</p>
           <button className="btn" onClick={reload}>Retry</button>
         </div>
@@ -225,18 +296,21 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
                   <th>Car No.</th>
                   <th>Finance / Bank</th>
                   <th>RTO Agent</th>
+                  <th>Dealer</th>
                   {WORK_ITEMS.map(([k, label]) => (
                     <th key={k}>{label}</th>
                   ))}
+                  <th>TDD</th>
+                  <th>Insurance</th>
                   <th>Updated</th>
-                  {isStaff && <th style={{ textAlign: 'right' }}>Actions</th>}
+                  {isStaff && <th className="col-actions-head">Actions</th>}
                 </tr>
               </thead>
               <tbody>
                 {loading
                   ? Array.from({ length: 6 }, (_, i) => (
                       <tr key={i}>
-                        <td colSpan={12}>
+                        <td colSpan={15}>
                           <div className="skeleton-bar" />
                         </td>
                       </tr>
@@ -258,9 +332,40 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
                         <td data-label="RTO Agent">
                           {row.agentName ?? <span className="muted-text">—</span>}
                         </td>
+                        <td data-label="Dealer">
+                          {row.dealerName ?? <span className="muted-text">—</span>}
+                        </td>
                         {WORK_ITEMS.map(([k, label]) => {
                           const s = row[camelKey(k) + 'Status'] as Status;
                           const d = row[camelKey(k) + 'Date'];
+
+                          if (k === 'dealer_roc') {
+                            const isYes = s === 'done';
+                            return (
+                              <td key={k} data-label={label}>
+                                <span
+                                  className={`status-pill-wrap ${isYes ? 'done' : 'not_applicable'} ${!isStaff ? 'status-pill-readonly' : ''}`}
+                                  title={d ? `Date: ${d}` : undefined}
+                                >
+                                  <span className={`status-dot ${isYes ? 'done' : 'not_applicable'}`} />
+                                  {isStaff ? (
+                                    <select
+                                      className="status-select"
+                                      aria-label="Dealer RC"
+                                      value={isYes ? 'done' : 'not_applicable'}
+                                      onChange={(e) => handleStatusChange(row.id, k, e.target.value as Status)}
+                                    >
+                                      <option value="done">Yes</option>
+                                      <option value="not_applicable">No</option>
+                                    </select>
+                                  ) : (
+                                    <span>{isYes ? 'Yes' : 'No'}</span>
+                                  )}
+                                </span>
+                              </td>
+                            );
+                          }
+
                           return (
                             <td key={k} data-label={label}>
                               <StatusPill
@@ -273,9 +378,88 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
                             </td>
                           );
                         })}
-                        <td data-label="Updated" className="muted-text mono" style={{ fontSize: 12 }}>
+
+                        <td data-label="TDD">
+                          <span
+                            className={`status-pill-wrap ${row.tddStatus === 'ok' ? 'done' : 'pending'} ${!isStaff ? 'status-pill-readonly' : ''}`}
+                            title={row.tddDate ? `Date: ${row.tddDate}` : undefined}
+                          >
+                            <span className={`status-dot ${row.tddStatus === 'ok' ? 'done' : 'pending'}`} />
+                            {isStaff ? (
+                              <select
+                                className="status-select"
+                                aria-label="TDD status"
+                                value={row.tddStatus}
+                                onChange={(e) => handleTddChange(row.id, e.target.value as TddStatus)}
+                              >
+                                <option value="ok">OK</option>
+                                <option value="pending">Pending</option>
+                              </select>
+                            ) : (
+                              <span>{row.tddStatus === 'ok' ? 'OK' : 'Pending'}</span>
+                            )}
+                          </span>
+                        </td>
+
+                        <td data-label="Insurance">
+                          <div className="ins-cell">
+                            {isStaff ? (
+                              <>
+                                <select
+                                  className="ins-select"
+                                  aria-label="Insurance type"
+                                  value={row.insuranceType}
+                                  onChange={(e) => {
+                                    const nextType = e.target.value as InsuranceType;
+                                    handleInsuranceChange(
+                                      row.id,
+                                      nextType,
+                                      nextType === 'transfer' ? (row.insuranceTransferStatus ?? 'pending') : null,
+                                    );
+                                  }}
+                                >
+                                  {INSURANCE_TYPES.map(([v, text]) => (
+                                    <option key={v} value={v}>
+                                      {text}
+                                    </option>
+                                  ))}
+                                </select>
+                                {row.insuranceType === 'transfer' && (
+                                  <select
+                                    className={`ins-sub-select ${row.insuranceTransferStatus ?? 'pending'}`}
+                                    aria-label="Insurance transfer status"
+                                    value={row.insuranceTransferStatus ?? 'pending'}
+                                    onChange={(e) =>
+                                      handleInsuranceChange(
+                                        row.id,
+                                        'transfer',
+                                        e.target.value as InsuranceTransferStatus,
+                                      )
+                                    }
+                                  >
+                                    {INSURANCE_TRANSFER_STATUSES.map(([v, text]) => (
+                                      <option key={v} value={v}>
+                                        {text}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </>
+                            ) : (
+                              <span className="ins-readonly-badge">
+                                {INSURANCE_TYPES.find(([v]) => v === row.insuranceType)?.[1] ?? row.insuranceType}
+                                {row.insuranceType === 'transfer' && row.insuranceTransferStatus
+                                  ? ` · ${INSURANCE_TRANSFER_STATUSES.find(([v]) => v === row.insuranceTransferStatus)?.[1]}`
+                                  : ''}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        <td data-label="Updated" className="muted-text mono cell-date">
                           {new Date(row.updatedAt).toLocaleDateString('en-IN')}
                         </td>
+
                         {isStaff && (
                           <td data-label="Actions">
                             <div className="row-actions">
@@ -311,16 +495,18 @@ export function CasesPage({ isStaff, notify }: CasesPageProps) {
       </div>
 
       {editing && (
-        <CaseFormModal
-          row={editing === 'new' ? null : editing}
-          lookups={lookups}
-          onClose={() => setEditing(null)}
-          onSaved={(isEdit) => {
-            setEditing(null);
-            notify(isEdit ? 'Case updated' : 'Case created');
-            reload();
-          }}
-        />
+        <Suspense fallback={null}>
+          <CaseFormModal
+            row={editing === 'new' ? null : editing}
+            lookups={lookups}
+            onClose={() => setEditing(null)}
+            onSaved={(isEdit) => {
+              setEditing(null);
+              notify(isEdit ? 'Case updated' : 'Case created');
+              reload();
+            }}
+          />
+        </Suspense>
       )}
 
       {deleting && (

@@ -1,5 +1,16 @@
 import { FormEvent, useState } from 'react';
-import { api, ApiError, camelKey, CaseRow, Lookups, Master, STATUSES, WORK_ITEMS } from '../api';
+import {
+  api,
+  ApiError,
+  camelKey,
+  CaseRow,
+  INSURANCE_TRANSFER_STATUSES,
+  INSURANCE_TYPES,
+  Lookups,
+  Master,
+  STATUSES,
+  WORK_ITEMS,
+} from '../api';
 
 type CaseFormModalProps = {
   row: CaseRow | null;
@@ -15,10 +26,16 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
     carNumber: row?.carNumber ?? '',
     financeCompanyId: row?.financeCompanyId ?? '',
     rtoAgentId: row?.rtoAgentId ?? '',
+    dealerId: row?.dealerId ?? '',
+    tddStatus: row?.tddStatus ?? 'pending',
+    tddDate: row?.tddDate ?? '',
+    insuranceType: row?.insuranceType ?? 'old',
+    insuranceTransferStatus: row?.insuranceTransferStatus ?? 'pending',
     notes: row?.notes ?? '',
   };
   WORK_ITEMS.forEach(([k]) => {
-    init[camelKey(k) + 'Status'] = row?.[camelKey(k) + 'Status'] ?? 'pending';
+    const raw = row?.[camelKey(k) + 'Status'] ?? (k === 'dealer_roc' ? 'not_applicable' : 'pending');
+    init[camelKey(k) + 'Status'] = k === 'dealer_roc' ? (raw === 'done' ? 'done' : 'not_applicable') : raw;
     init[camelKey(k) + 'Date'] = row?.[camelKey(k) + 'Date'] ?? '';
   });
 
@@ -42,6 +59,11 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
       carNumber: form.carNumber,
       financeCompanyId: form.financeCompanyId ? Number(form.financeCompanyId) : null,
       rtoAgentId: form.rtoAgentId ? Number(form.rtoAgentId) : null,
+      dealerId: form.dealerId ? Number(form.dealerId) : null,
+      tddStatus: form.tddStatus,
+      tddDate: form.tddDate || null,
+      insuranceType: form.insuranceType,
+      insuranceTransferStatus: form.insuranceType === 'transfer' ? form.insuranceTransferStatus : null,
       notes: form.notes || null,
     };
     WORK_ITEMS.forEach(([k]) => {
@@ -64,7 +86,7 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
   const renderOptions = (list: Master[]) =>
     list.map((m) => (
       <option key={m.id} value={m.id}>
-        {m.name}
+        {m.name}{m.city ? ` (${m.city})` : ''}
       </option>
     ));
 
@@ -86,7 +108,7 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
           )}
 
           <div>
-            <h3 className="form-section-title">Customer &amp; Vehicle Details</h3>
+            <h3 className="form-section-title">Customer, Vehicle &amp; Partners</h3>
             <div className="form-grid">
               <label className="field">
                 <span className="field-label">Customer name *</span>
@@ -138,11 +160,19 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
                   {renderOptions(lookups.rtoAgents)}
                 </select>
               </label>
+
+              <label className="field">
+                <span className="field-label">Dealer</span>
+                <select className="select" value={form.dealerId} onChange={setField('dealerId')}>
+                  <option value="">None</option>
+                  {renderOptions(lookups.dealers)}
+                </select>
+              </label>
             </div>
           </div>
 
           <div>
-            <h3 className="form-section-title">Work Items &amp; Dates</h3>
+            <h3 className="form-section-title">Work Items, TDD &amp; Insurance</h3>
             <div className="work-grid">
               {WORK_ITEMS.map(([k, label]) => (
                 <div className="work-item-card" key={k}>
@@ -154,11 +184,18 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
                       value={form[camelKey(k) + 'Status']}
                       onChange={setField(camelKey(k) + 'Status')}
                     >
-                      {STATUSES.map(([v, text]) => (
-                        <option key={v} value={v}>
-                          {text}
-                        </option>
-                      ))}
+                      {k === 'dealer_roc' ? (
+                        <>
+                          <option value="done">Yes</option>
+                          <option value="not_applicable">No</option>
+                        </>
+                      ) : (
+                        STATUSES.map(([v, text]) => (
+                          <option key={v} value={v}>
+                            {text}
+                          </option>
+                        ))
+                      )}
                     </select>
                     <input
                       type="date"
@@ -170,12 +207,61 @@ export function CaseFormModal({ row, lookups, onClose, onSaved }: CaseFormModalP
                   </div>
                 </div>
               ))}
+
+              <div className="work-item-card">
+                <span className="work-item-name">TDD</span>
+                <div className="work-item-controls">
+                  <select className="select" aria-label="TDD status" value={form.tddStatus} onChange={setField('tddStatus')}>
+                    <option value="ok">OK</option>
+                    <option value="pending">Pending</option>
+                  </select>
+                  <input
+                    type="date"
+                    className="input mono"
+                    aria-label="TDD date"
+                    value={form.tddDate}
+                    onChange={setField('tddDate')}
+                  />
+                </div>
+              </div>
+
+              <div className="work-item-card">
+                <span className="work-item-name">Insurance</span>
+                <div className={form.insuranceType === 'transfer' ? 'work-item-controls' : ''}>
+                  <select
+                    className="select"
+                    aria-label="Insurance type"
+                    value={form.insuranceType}
+                    onChange={setField('insuranceType')}
+                  >
+                    {INSURANCE_TYPES.map(([v, text]) => (
+                      <option key={v} value={v}>
+                        {text}
+                      </option>
+                    ))}
+                  </select>
+                  {form.insuranceType === 'transfer' && (
+                    <select
+                      className="select"
+                      aria-label="Insurance transfer status"
+                      value={form.insuranceTransferStatus}
+                      onChange={setField('insuranceTransferStatus')}
+                    >
+                      {INSURANCE_TRANSFER_STATUSES.map(([v, text]) => (
+                        <option key={v} value={v}>
+                          {text}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
           <div>
             <label className="field">
-              <span className="form-section-title" style={{ marginBottom: 4 }}>Notes</span>
+              <span className="form-section-title">Notes</span>
               <textarea
                 className="textarea"
                 rows={3}

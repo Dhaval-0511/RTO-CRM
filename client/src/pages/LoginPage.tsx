@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { api, ApiError, User } from '../api';
 import { PasswordStrength } from '../components/PasswordStrength';
 
@@ -8,6 +8,7 @@ export function LoginPage({ onDone }: { onDone: (user: User) => void }) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
+  const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -18,11 +19,34 @@ export function LoginPage({ onDone }: { onDone: (user: User) => void }) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (mode !== 'signup') return;
+    const trimmed = username.trim();
+    if (trimmed.length < 3) {
+      setUsernameStatus('idle');
+      return;
+    }
+    setUsernameStatus('checking');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      api<{ data: { available: boolean } }>(`/auth/check-username?username=${encodeURIComponent(trimmed)}`, {
+        signal: ctrl.signal,
+      })
+        .then((res) => setUsernameStatus(res.data.available ? 'available' : 'taken'))
+        .catch(() => setUsernameStatus('idle'));
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [username, mode]);
+
   const switchMode = (next: AuthMode) => {
     setMode(next);
     setError('');
     setSuccess('');
     setFieldErrors({});
+    setUsernameStatus('idle');
     setPassword('');
     setConfirmPassword('');
   };
@@ -34,6 +58,10 @@ export function LoginPage({ onDone }: { onDone: (user: User) => void }) {
     setFieldErrors({});
 
     if (mode === 'signup') {
+      if (usernameStatus === 'taken') {
+        setFieldErrors({ username: 'This username is already taken, please try another' });
+        return;
+      }
       if (!email.trim().toLowerCase().endsWith('@gmail.com')) {
         setFieldErrors({ email: 'Only @gmail.com email addresses are accepted' });
         return;
@@ -176,7 +204,7 @@ export function LoginPage({ onDone }: { onDone: (user: User) => void }) {
               <label className="field">
                 <span className="field-label">Username</span>
                 <input
-                  className={`input ${fieldErrors.username ? 'input-error' : ''}`}
+                  className={`input ${fieldErrors.username || usernameStatus === 'taken' ? 'input-error' : ''}`}
                   type="text"
                   placeholder="e.g. rahul"
                   value={username}
@@ -185,6 +213,12 @@ export function LoginPage({ onDone }: { onDone: (user: User) => void }) {
                   minLength={3}
                   autoComplete="username"
                 />
+                {usernameStatus === 'taken' && (
+                  <span className="field-error">This username is already taken, please try another</span>
+                )}
+                {usernameStatus === 'available' && !fieldErrors.username && (
+                  <span className="field-ok">Username is available</span>
+                )}
                 {fieldErrors.username && <span className="field-error">{fieldErrors.username}</span>}
               </label>
 

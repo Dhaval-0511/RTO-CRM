@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, setUnauthorizedHandler, User } from './api';
 import { ToastItem, ToastList } from './components/Toast';
-import { CasesPage } from './pages/CasesPage';
 import { LoginPage } from './pages/LoginPage';
-import { MastersPage } from './pages/MastersPage';
-import { ProfilePage } from './pages/ProfilePage';
 
-type View = 'cases' | 'masters' | 'profile';
+const CasesPage = lazy(() => import('./pages/CasesPage').then((m) => ({ default: m.CasesPage })));
+const MastersPage = lazy(() => import('./pages/MastersPage').then((m) => ({ default: m.MastersPage })));
+const ReportPage = lazy(() => import('./pages/ReportPage').then((m) => ({ default: m.ReportPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+
+type View = 'cases' | 'masters' | 'report' | 'profile';
 
 export default function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [view, setView] = useState<View>('cases');
-  const [prevView, setPrevView] = useState<'cases' | 'masters'>('cases');
+  const [prevView, setPrevView] = useState<'cases' | 'masters' | 'report'>('cases');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const notify = useCallback((message: string, type: 'info' | 'error' = 'info') => {
     const id = Date.now() + Math.random();
@@ -25,6 +29,7 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setUser(null);
+      setMenuOpen(false);
       notify('Session expired. Please sign in again.', 'error');
     });
     return () => setUnauthorizedHandler(null);
@@ -55,11 +60,27 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [user, notify]);
 
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
   const openView = (next: View) => {
     if (next === 'profile' && view !== 'profile') {
       setPrevView(view);
     }
     setView(next);
+    setMenuOpen(false);
+  };
+
+  const handleLogout = () => {
+    setMenuOpen(false);
+    api('/auth/logout', { method: 'POST' }).finally(() => setUser(null));
   };
 
   if (user === undefined) {
@@ -85,8 +106,8 @@ export default function App() {
     );
   }
 
-  const initial = user.name.trim().charAt(0).toUpperCase() || 'U';
   const isStaff = user.role === 'staff';
+  const roleLabel = user.role === 'staff' ? 'STAFF' : 'ADMIN';
 
   return (
     <>
@@ -108,48 +129,74 @@ export default function App() {
               className={`nav-tab ${view === 'masters' ? 'active' : ''}`}
               onClick={() => openView('masters')}
             >
-              Finance &amp; Agents
+              Finance, Agents &amp; Dealers
             </button>
             <button
-              className={`nav-tab ${view === 'profile' ? 'active' : ''}`}
-              onClick={() => openView('profile')}
+              className={`nav-tab ${view === 'report' ? 'active' : ''}`}
+              onClick={() => openView('report')}
             >
-              Profile
+              Report
             </button>
           </nav>
 
-          <div className="topbar-user">
+          <div className="topbar-user" ref={menuRef}>
             <button
               type="button"
-              className={`user-pill user-pill-btn ${view === 'profile' ? 'active' : ''}`}
-              onClick={() => openView('profile')}
-              title="Open User Profile"
+              className={`profile-circle-btn ${menuOpen || view === 'profile' ? 'active' : ''}`}
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              title="Account menu"
             >
-              <span className="user-avatar" aria-hidden="true">{initial}</span>
-              <span className="user-name">{user.name}</span>
-              <span className="role-badge">{user.role}</span>
+              {roleLabel}
             </button>
-            <button
-              className="btn btn-sm"
-              onClick={() => api('/auth/logout', { method: 'POST' }).finally(() => setUser(null))}
-            >
-              Sign out
-            </button>
+
+            {menuOpen && (
+              <div className="profile-dropdown" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dropdown-item"
+                  onClick={() => openView('profile')}
+                >
+                  Profile
+                </button>
+                <div className="dropdown-divider" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dropdown-item dropdown-item-danger"
+                  onClick={handleLogout}
+                >
+                  Logout
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
 
       <main className="main-container">
-        {view === 'cases' && <CasesPage isStaff={isStaff} notify={notify} />}
-        {view === 'masters' && <MastersPage isStaff={isStaff} notify={notify} />}
-        {view === 'profile' && (
-          <ProfilePage
-            user={user}
-            onBack={() => setView(prevView)}
-            onUpdated={setUser}
-            notify={notify}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="page-loading">
+              <div className="spinner" />
+              <span>Loading view…</span>
+            </div>
+          }
+        >
+          {view === 'cases' && <CasesPage isStaff={isStaff} notify={notify} />}
+          {view === 'masters' && <MastersPage isStaff={isStaff} notify={notify} />}
+          {view === 'report' && <ReportPage />}
+          {view === 'profile' && (
+            <ProfilePage
+              user={user}
+              onBack={() => setView(prevView)}
+              onUpdated={setUser}
+              notify={notify}
+            />
+          )}
+        </Suspense>
       </main>
 
       <ToastList toasts={toasts} />

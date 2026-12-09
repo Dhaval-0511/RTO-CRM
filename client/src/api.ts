@@ -1,4 +1,8 @@
 export type Status = 'pending' | 'in_progress' | 'done' | 'not_applicable';
+export type TddStatus = 'ok' | 'pending';
+export type InsuranceType = 'old' | 'new' | 'transfer';
+export type InsuranceTransferStatus = 'done' | 'pending' | 'hp' | 'na';
+export type ReportRange = 'daily' | 'week' | 'month' | '90d' | 'all';
 
 export type User = {
   id: string;
@@ -16,8 +20,14 @@ export type CaseRow = {
   carNumber: string;
   financeCompanyId: string | null;
   rtoAgentId: string | null;
+  dealerId: string | null;
   financeName: string | null;
   agentName: string | null;
+  dealerName: string | null;
+  tddStatus: TddStatus;
+  tddDate: string | null;
+  insuranceType: InsuranceType;
+  insuranceTransferStatus: InsuranceTransferStatus | null;
   notes: string | null;
   updatedAt: string;
 } & Record<string, string | null>;
@@ -26,21 +36,32 @@ export type Master = {
   id: string;
   name: string;
   phone: string | null;
+  city?: string | null;
   isActive: boolean;
 };
 
 export type Lookups = {
   financeCompanies: Master[];
   rtoAgents: Master[];
+  dealers: Master[];
+};
+
+export type TddReport = {
+  range: ReportRange;
+  total: number;
+  okCount: number;
+  pendingCount: number;
+  okPercent: number;
+  pendingPercent: number;
 };
 
 export const WORK_ITEMS: [string, string][] = [
   ['finance_noc', 'Finance NOC'],
   ['hp_cancel', 'HP Cancel'],
-  ['hp_transfer', 'HP Transfer'],
+  ['hp_transfer', 'Name Transfer'],
   ['hp_enter', 'HP Enter'],
   ['permit_fitness', 'Permit / Fitness'],
-  ['dealer_roc', 'Dealer ROC'],
+  ['dealer_roc', 'Dealer RC'],
 ];
 
 export const STATUSES: [Status, string][] = [
@@ -48,6 +69,19 @@ export const STATUSES: [Status, string][] = [
   ['in_progress', 'In progress'],
   ['done', 'Done'],
   ['not_applicable', 'N/A'],
+];
+
+export const INSURANCE_TYPES: [InsuranceType, string][] = [
+  ['old', 'Old'],
+  ['new', 'New'],
+  ['transfer', 'Transfer'],
+];
+
+export const INSURANCE_TRANSFER_STATUSES: [InsuranceTransferStatus, string][] = [
+  ['done', 'Done'],
+  ['pending', 'Pending'],
+  ['hp', 'HP'],
+  ['na', 'N/A'],
 ];
 
 export const camelKey = (s: string): string =>

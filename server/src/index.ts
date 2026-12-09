@@ -57,8 +57,13 @@ const fields = (o: Record<string, unknown>): [string[], unknown[]] => {
 };
 
 const FROM = `FROM cases c JOIN customers cu ON cu.id=c.customer_id
-  LEFT JOIN finance_companies f ON f.id=c.finance_company_id LEFT JOIN rto_agents a ON a.id=c.rto_agent_id`;
-const COLS = `c.*, cu.name AS customer_name, cu.phone AS customer_phone, f.name AS finance_name, a.name AS agent_name`;
+  LEFT JOIN finance_companies f ON f.id=c.finance_company_id LEFT JOIN rto_agents a ON a.id=c.rto_agent_id
+  LEFT JOIN dealers d ON d.id=c.dealer_id`;
+const COLS = `c.*, cu.name AS customer_name, cu.phone AS customer_phone, f.name AS finance_name, a.name AS agent_name, d.name AS dealer_name`;
+
+const TDD_STATUS = z.enum(['ok', 'pending']);
+const INS_TYPE = z.enum(['old', 'new', 'transfer']);
+const INS_TRANSFER = z.enum(['done', 'pending', 'hp', 'na']);
 
 const shape: Record<string, z.ZodType> = {
   customerName: z.string().trim().min(1, 'Enter the customer name'),
@@ -66,6 +71,11 @@ const shape: Record<string, z.ZodType> = {
   carNumber: z.string().transform(normCar).pipe(z.string().regex(/^[A-Z0-9]{4,12}$/, 'Enter a valid car number, e.g. GJ01AB1234')),
   financeCompanyId: z.number().int().nullable().optional(),
   rtoAgentId: z.number().int().nullable().optional(),
+  dealerId: z.number().int().nullable().optional(),
+  tddStatus: TDD_STATUS.optional(),
+  tddDate: DATE.nullable().optional(),
+  insuranceType: INS_TYPE.optional(),
+  insuranceTransferStatus: INS_TRANSFER.nullable().optional(),
   notes: z.string().nullable().optional(),
 };
 for (const f of WORK) { shape[camel(f) + 'Status'] = STATUS.optional(); shape[camel(f) + 'Date'] = DATE.nullable().optional(); }
@@ -133,7 +143,7 @@ r.post('/auth/signup', loginLimit, h(async (req, res) => {
     const err = e as { code?: string; detail?: string; constraint?: string };
     if (err.code === '23505') {
       const isUser = err.constraint?.includes('username') || err.detail?.includes('(username)');
-      throw new HttpError(409, isUser ? 'username_exists' : 'email_exists', isUser ? 'That username is already taken' : 'An account with this email already exists');
+      throw new HttpError(409, isUser ? 'username_exists' : 'email_exists', isUser ? 'This username is already taken, please try another' : 'An account with this email already exists');
     }
     throw e;
   }
@@ -161,24 +171,44 @@ r.post('/auth/reset-password', loginLimit, h(async (req, res) => {
   res.json({ data: true });
 }));
 
+r.get('/auth/check-username', h(async (req, res) => {
+  const username = z.string().trim().min(1).max(50).parse(req.query.username);
+  let excludeId: string | null = null;
+  try {
+    const decoded = jwt.verify(req.cookies?.token ?? '', SECRET) as { id?: string };
+    if (decoded?.id) excludeId = String(decoded.id);
+  } catch { /* unauthenticated check */ }
+  const existing = excludeId
+    ? await pool.query('SELECT 1 FROM users WHERE username=$1 AND id<>$2', [username, excludeId])
+    : await pool.query('SELECT 1 FROM users WHERE username=$1', [username]);
+  res.json({ data: { available: existing.rowCount === 0 } });
+}));
+
 r.patch('/auth/profile', auth, h(async (req, res) => {
+  const isAdminUser = res.locals.user.role === 'admin';
   const b = z.object({
     name: z.string().trim().min(2, 'Enter your full name').max(100),
     username: USERNAME,
+    email: z.string().trim().email('Enter a valid email address'),
   }).parse(req.body);
+  if (!b.email.toLowerCase().endsWith('@gmail.com') && !(isAdminUser && b.email.toLowerCase() === 'admin@rtocrm.local')) {
+    throw new HttpError(400, 'invalid_email_domain', 'Only @gmail.com email addresses are accepted');
+  }
   let u: AuthUser;
   try {
     u = (await pool.query(
-      'UPDATE users SET name=$1, username=$2 WHERE id=$3 RETURNING id,name,username,email::text AS email,role',
-      [b.name, b.username, res.locals.user.id],
+      'UPDATE users SET name=$1, username=$2, email=$3 WHERE id=$4 RETURNING id,name,username,email::text AS email,role',
+      [b.name, b.username, b.email, res.locals.user.id],
     )).rows[0];
   } catch (e) {
-    if ((e as { code?: string }).code === '23505') {
-      throw new HttpError(409, 'username_exists', 'That username is already taken');
+    const err = e as { code?: string; detail?: string; constraint?: string };
+    if (err.code === '23505') {
+      const isUser = err.constraint?.includes('username') || err.detail?.includes('(username)');
+      throw new HttpError(409, isUser ? 'username_exists' : 'email_exists', isUser ? 'This username is already taken, please try another' : 'An account with this email already exists');
     }
     throw e;
   }
-  await audit(u.id, 'users', u.id, 'update', { name: u.name, username: u.username });
+  await audit(u.id, 'users', u.id, 'update', { name: u.name, username: u.username, email: u.email });
   const exp = issueSession(res, u);
   res.json({ data: { id: u.id, name: u.name, username: u.username, email: u.email, role: u.role, exp } });
 }));
@@ -191,25 +221,66 @@ r.get('/auth/me', auth, (_q, res) => {
 
 r.get('/lookups', auth, h(async (_q, res) => {
   const fin = await pool.query('SELECT id,name FROM finance_companies WHERE is_active ORDER BY name');
-  const ag = await pool.query('SELECT id,name FROM rto_agents WHERE is_active ORDER BY name');
-  res.json({ data: { financeCompanies: fin.rows, rtoAgents: ag.rows } });
+  const ag = await pool.query('SELECT id,name,city FROM rto_agents WHERE is_active ORDER BY name');
+  const dl = await pool.query('SELECT id,name,city FROM dealers WHERE is_active ORDER BY name');
+  res.json({ data: { financeCompanies: fin.rows, rtoAgents: ag.rows, dealers: dl.rows } });
 }));
 
-for (const [p, table] of [['finance-companies', 'finance_companies'], ['rto-agents', 'rto_agents']] as const) {
-  const body = z.object({ name: z.string().trim().min(1, 'Enter a name'), phone: z.string().trim().nullable().optional() });
-  r.get('/' + p, auth, h(async (_q, res) => {
-    res.json({ data: (await pool.query(`SELECT id,name,phone,is_active FROM ${table} ORDER BY name`)).rows.map(camelRow) });
+const MASTERS = [
+  ['finance-companies', 'finance_companies', false],
+  ['rto-agents', 'rto_agents', true],
+  ['dealers', 'dealers', true],
+] as const;
+
+for (const [p, table, hasCity] of MASTERS) {
+  const body = z.object({
+    name: z.string().trim().min(1, 'Enter a name'),
+    phone: z.string().trim().nullable().optional(),
+    city: z.string().trim().nullable().optional(),
+  });
+  const cols = hasCity ? 'id,name,phone,city,is_active' : 'id,name,phone,is_active';
+
+  r.get('/' + p, auth, h(async (req, res) => {
+    const q = z.object({
+      search: z.string().trim().optional(),
+      page: z.coerce.number().int().min(1).optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+    }).parse(req.query);
+    const args: unknown[] = [];
+    let where = 'TRUE';
+    if (q.search) {
+      const esc = q.search.replace(/[%_\\]/g, '\\$&');
+      args.push(`%${esc}%`);
+      where = hasCity
+        ? `(name ILIKE $1 OR COALESCE(phone,'') ILIKE $1 OR COALESCE(city,'') ILIKE $1)`
+        : `(name ILIKE $1 OR COALESCE(phone,'') ILIKE $1)`;
+    }
+    const total = (await pool.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${where}`, args)).rows[0].n as number;
+    const limit = q.limit ?? (q.page ? 6 : 1000);
+    const page = q.page ?? 1;
+    const rows = (await pool.query(
+      `SELECT ${cols} FROM ${table} WHERE ${where} ORDER BY name LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+      [...args, limit, (page - 1) * limit],
+    )).rows;
+    res.json({ data: rows.map(camelRow), meta: { page, limit, total } });
   }));
+
   r.post('/' + p, auth, staffOnly, h(async (req, res) => {
     const b = body.parse(req.body);
-    const row = (await pool.query(`INSERT INTO ${table}(name,phone) VALUES($1,$2) RETURNING id,name,phone,is_active`, [b.name, b.phone ?? null])).rows[0];
+    const row = hasCity
+      ? (await pool.query(`INSERT INTO ${table}(name,phone,city) VALUES($1,$2,$3) RETURNING ${cols}`, [b.name, b.phone ?? null, b.city ?? null])).rows[0]
+      : (await pool.query(`INSERT INTO ${table}(name,phone) VALUES($1,$2) RETURNING ${cols}`, [b.name, b.phone ?? null])).rows[0];
     await audit(res.locals.user.id, table, row.id, 'create', b);
     res.status(201).json({ data: camelRow(row) });
   }));
+
   r.patch('/' + p + '/:id', auth, staffOnly, h(async (req, res) => {
     const b = body.partial().extend({ isActive: z.boolean().optional() }).parse(req.body);
-    const row = (await pool.query(`UPDATE ${table} SET name=COALESCE($1,name),phone=COALESCE($2,phone),is_active=COALESCE($3,is_active) WHERE id=$4 RETURNING id,name,phone,is_active`,
-      [b.name ?? null, b.phone ?? null, b.isActive ?? null, idOf(req)])).rows[0];
+    const row = hasCity
+      ? (await pool.query(`UPDATE ${table} SET name=COALESCE($1,name),phone=COALESCE($2,phone),city=COALESCE($3,city),is_active=COALESCE($4,is_active) WHERE id=$5 RETURNING ${cols}`,
+          [b.name ?? null, b.phone ?? null, b.city ?? null, b.isActive ?? null, idOf(req)])).rows[0]
+      : (await pool.query(`UPDATE ${table} SET name=COALESCE($1,name),phone=COALESCE($2,phone),is_active=COALESCE($3,is_active) WHERE id=$4 RETURNING ${cols}`,
+          [b.name ?? null, b.phone ?? null, b.isActive ?? null, idOf(req)])).rows[0];
     if (!row) throw new HttpError(404, 'not_found', 'Not found');
     await audit(res.locals.user.id, table, row.id, 'update', b);
     res.json({ data: camelRow(row) });
@@ -219,16 +290,18 @@ for (const [p, table] of [['finance-companies', 'finance_companies'], ['rto-agen
 r.get('/cases', auth, h(async (req, res) => {
   const p = z.object({
     search: z.string().trim().optional(), status_field: z.enum(WORK).optional(), status: STATUS.optional(),
-    page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(25),
+    tdd_status: TDD_STATUS.optional(),
+    page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(10),
   }).parse(req.query);
   const w = ['c.deleted_at IS NULL'];
   const a: unknown[] = [];
   if (p.search) {
     const esc = (s: string): string => s.replace(/[%_\\]/g, '\\$&');
     a.push(`%${esc(p.search)}%`, `%${esc(normCar(p.search)) || '\u0001'}%`);
-    w.push('(cu.name ILIKE $1 OR f.name ILIKE $1 OR a.name ILIKE $1 OR c.car_number ILIKE $2)');
+    w.push('(cu.name ILIKE $1 OR f.name ILIKE $1 OR a.name ILIKE $1 OR d.name ILIKE $1 OR c.car_number ILIKE $2)');
   }
   if (p.status_field && p.status) { a.push(p.status); w.push(`c.${p.status_field}_status=$${a.length}`); }
+  if (p.tdd_status) { a.push(p.tdd_status); w.push(`c.tdd_status=$${a.length}`); }
   const where = w.join(' AND ');
   const total = (await pool.query(`SELECT count(*)::int AS n ${FROM} WHERE ${where}`, a)).rows[0].n as number;
   const rows = (await pool.query(`SELECT ${COLS} ${FROM} WHERE ${where} ORDER BY c.updated_at DESC LIMIT $${a.length + 1} OFFSET $${a.length + 2}`,
@@ -274,14 +347,70 @@ r.patch('/cases/:id', auth, staffOnly, h(async (req, res) => {
 
 r.patch('/cases/:id/status', auth, staffOnly, h(async (req, res) => {
   const id = idOf(req);
-  const b = z.object({ field: z.enum(WORK), status: STATUS, date: DATE.nullable().optional() }).parse(req.body);
-  const rs = await pool.query(
-    `UPDATE cases SET ${b.field}_status=$1::work_status,
-       ${b.field}_date=COALESCE($2::date, CASE WHEN $1::work_status='done' THEN current_date ELSE ${b.field}_date END), updated_by=$3
-     WHERE id=$4 AND deleted_at IS NULL RETURNING id`, [b.status, b.date ?? null, res.locals.user.id, id]);
+  const b = z.union([
+    z.object({ field: z.literal('tdd'), status: TDD_STATUS, date: DATE.nullable().optional() }),
+    z.object({ field: z.literal('insurance'), insuranceType: INS_TYPE, insuranceTransferStatus: INS_TRANSFER.nullable().optional() }),
+    z.object({ field: z.enum(WORK), status: STATUS, date: DATE.nullable().optional() }),
+  ]).parse(req.body);
+
+  let rs;
+  if (b.field === 'tdd') {
+    rs = await pool.query(
+      `UPDATE cases SET tdd_status=$1,
+         tdd_date=COALESCE($2::date, CASE WHEN $1='ok' THEN current_date ELSE tdd_date END), updated_by=$3
+       WHERE id=$4 AND deleted_at IS NULL RETURNING id`,
+      [b.status, b.date ?? null, res.locals.user.id, id],
+    );
+  } else if (b.field === 'insurance') {
+    const sub = b.insuranceType === 'transfer' ? (b.insuranceTransferStatus ?? 'pending') : null;
+    rs = await pool.query(
+      `UPDATE cases SET insurance_type=$1, insurance_transfer_status=$2, updated_by=$3
+       WHERE id=$4 AND deleted_at IS NULL RETURNING id`,
+      [b.insuranceType, sub, res.locals.user.id, id],
+    );
+  } else {
+    rs = await pool.query(
+      `UPDATE cases SET ${b.field}_status=$1::work_status,
+         ${b.field}_date=COALESCE($2::date, CASE WHEN $1::work_status='done' THEN current_date ELSE ${b.field}_date END), updated_by=$3
+       WHERE id=$4 AND deleted_at IS NULL RETURNING id`,
+      [b.status, b.date ?? null, res.locals.user.id, id],
+    );
+  }
   if (!rs.rowCount) throw new HttpError(404, 'not_found', 'Case not found');
   await audit(res.locals.user.id, 'cases', id, 'update', b);
   res.json({ data: { id } });
+}));
+
+r.get('/reports/tdd', auth, h(async (req, res) => {
+  const range = z.enum(['daily', 'week', 'month', '90d', 'all']).default('month').parse(req.query.range);
+  let dateClause = '';
+  if (range === 'daily') dateClause = "AND created_at >= date_trunc('day', now())";
+  else if (range === 'week') dateClause = "AND created_at >= now() - interval '7 days'";
+  else if (range === 'month') dateClause = "AND created_at >= now() - interval '30 days'";
+  else if (range === '90d') dateClause = "AND created_at >= now() - interval '90 days'";
+
+  const row = (await pool.query(
+    `SELECT
+       count(*)::int AS total,
+       count(*) FILTER (WHERE tdd_status = 'ok')::int AS ok_count,
+       count(*) FILTER (WHERE tdd_status = 'pending')::int AS pending_count
+     FROM cases
+     WHERE deleted_at IS NULL ${dateClause}`,
+  )).rows[0] as { total: number; ok_count: number; pending_count: number };
+
+  const total = row.total;
+  const okPercent = total ? Math.round((row.ok_count / total) * 100) : 0;
+  const pendingPercent = total ? 100 - okPercent : 0;
+  res.json({
+    data: {
+      range,
+      total,
+      okCount: row.ok_count,
+      pendingCount: row.pending_count,
+      okPercent,
+      pendingPercent,
+    },
+  });
 }));
 
 r.delete('/cases/:id', auth, staffOnly, h(async (req, res) => {

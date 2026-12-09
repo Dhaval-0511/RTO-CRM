@@ -6,22 +6,25 @@ type MastersPageProps = {
   notify: (message: string, type?: 'info' | 'error') => void;
 };
 
+const PAGE_SIZE = 6;
+
 export function MastersPage({ isStaff, notify }: MastersPageProps) {
   return (
     <>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Finance Companies &amp; RTO Agents</h1>
+          <h1 className="page-title">Finance Companies, RTO Agents &amp; Dealers</h1>
           <p className="page-subtitle">
-            Manage banks, NBFCs, and RTO agents available when creating or updating cases.
+            Manage banks, NBFCs, RTO agents, and vehicle dealers available when creating or updating cases.
           </p>
         </div>
         {!isStaff && <span className="monitoring-badge">Monitoring mode (Read-only)</span>}
       </div>
 
-      <div className="masters-grid">
-        <MasterCard title="Finance Companies" path="/finance-companies" isStaff={isStaff} notify={notify} />
-        <MasterCard title="RTO Agents" path="/rto-agents" isStaff={isStaff} notify={notify} />
+      <div className="masters-grid-3">
+        <MasterCard title="Finance Companies" path="/finance-companies" hasCity={false} isStaff={isStaff} notify={notify} />
+        <MasterCard title="RTO Agents" path="/rto-agents" hasCity={true} isStaff={isStaff} notify={notify} />
+        <MasterCard title="Dealers" path="/dealers" hasCity={true} isStaff={isStaff} notify={notify} />
       </div>
     </>
   );
@@ -30,44 +33,71 @@ export function MastersPage({ isStaff, notify }: MastersPageProps) {
 function MasterCard({
   title,
   path,
+  hasCity,
   isStaff,
   notify,
 }: {
   title: string;
   path: string;
+  hasCity: boolean;
   isStaff: boolean;
   notify: (message: string, type?: 'info' | 'error') => void;
 }) {
   const [rows, setRows] = useState<Master[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
   const [editId, setEditId] = useState<string | null>(null);
-  const [draft, setDraft] = useState({ name: '', phone: '' });
+  const [draft, setDraft] = useState({ name: '', phone: '', city: '' });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    api<{ data: Master[] }>(path)
-      .then((res) => {
-        setRows(res.data);
-        setError('');
-      })
-      .catch((err: Error) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [path, tick]);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      setLoading(true);
+      const params = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
+      if (search.trim()) params.set('search', search.trim());
+
+      api<{ data: Master[]; meta: { total: number } }>(`${path}?${params.toString()}`, { signal: ctrl.signal })
+        .then((res) => {
+          setRows(res.data);
+          setTotal(res.meta?.total ?? res.data.length);
+          setError('');
+        })
+        .catch((err: Error) => {
+          if (err.name !== 'AbortError') setError(err.message);
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
+    }, search ? 200 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [path, page, search, tick]);
 
   const resetForm = () => {
     setEditId(null);
-    setDraft({ name: '', phone: '' });
+    setDraft({ name: '', phone: '', city: '' });
   };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    const body: Record<string, string | null> = {
+      name: draft.name.trim(),
+      phone: draft.phone.trim() || null,
+    };
+    if (hasCity) body.city = draft.city.trim() || null;
+
     api(editId ? `${path}/${editId}` : path, {
       method: editId ? 'PATCH' : 'POST',
-      body: JSON.stringify({ name: draft.name, phone: draft.phone || null }),
+      body: JSON.stringify(body),
     })
       .then(() => {
         notify(editId ? 'Updated entry' : 'Added entry');
@@ -90,11 +120,42 @@ function MasterCard({
       .catch((err: Error) => notify(err.message, 'error'));
   };
 
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
   return (
     <section className="master-card">
       <div className="master-card-header">
         <h2 className="master-card-title">{title}</h2>
-        <span className="count-badge">{rows.length}</span>
+        <span className="count-badge">{total}</span>
+      </div>
+
+      <div className="master-search-bar">
+        <div className="search-box master-search-box">
+          <span className="search-icon" aria-hidden="true">⌕</span>
+          <input
+            className="input"
+            placeholder={`Search ${title.toLowerCase()}…`}
+            aria-label={`Search ${title}`}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+          />
+          {search && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label={`Clear ${title} search`}
+              onClick={() => {
+                setSearch('');
+                setPage(1);
+              }}
+            >
+              ✕
+            </button>
+          )}
+        </div>
       </div>
 
       {isStaff && (
@@ -114,6 +175,15 @@ function MasterCard({
             value={draft.phone}
             onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
           />
+          {hasCity && (
+            <input
+              className="input"
+              placeholder="City (optional)"
+              aria-label={`${title} city`}
+              value={draft.city}
+              onChange={(e) => setDraft({ ...draft, city: e.target.value })}
+            />
+          )}
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
             {editId ? 'Save' : 'Add'}
           </button>
@@ -126,19 +196,19 @@ function MasterCard({
       )}
 
       {error && (
-        <div className="alert-error" style={{ margin: 14 }} role="alert">
+        <div className="alert-error master-error" role="alert">
           <span>{error}</span>
         </div>
       )}
 
       {loading ? (
-        <div style={{ padding: 18 }}>
-          <div className="skeleton-bar" style={{ marginBottom: 10 }} />
-          <div className="skeleton-bar" style={{ width: '75%' }} />
+        <div className="master-skeleton">
+          <div className="skeleton-bar" />
+          <div className="skeleton-bar skeleton-short" />
         </div>
       ) : rows.length === 0 ? (
-        <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)' }}>
-          Nothing added yet.
+        <div className="master-empty">
+          {search ? `No ${title.toLowerCase()} match '${search}'.` : 'Nothing added yet.'}
         </div>
       ) : (
         <div className="table-scroll">
@@ -147,17 +217,23 @@ function MasterCard({
               <tr>
                 <th>Name</th>
                 <th>Phone</th>
+                {hasCity && <th>City</th>}
                 <th>Status</th>
-                {isStaff && <th style={{ textAlign: 'right' }}>Actions</th>}
+                {isStaff && <th className="col-actions-head">Actions</th>}
               </tr>
             </thead>
             <tbody>
               {rows.map((m) => (
                 <tr key={m.id}>
-                  <td data-label="Name" style={{ fontWeight: 500 }}>{m.name}</td>
+                  <td data-label="Name" className="cell-strong">{m.name}</td>
                   <td data-label="Phone" className="mono muted-text">
                     {m.phone ?? '—'}
                   </td>
+                  {hasCity && (
+                    <td data-label="City" className="muted-text">
+                      {m.city ?? '—'}
+                    </td>
+                  )}
                   <td data-label="Status">
                     <span className={`active-badge ${m.isActive ? 'on' : 'off'}`}>
                       {m.isActive ? 'Active' : 'Inactive'}
@@ -170,7 +246,7 @@ function MasterCard({
                           className="action-link"
                           onClick={() => {
                             setEditId(m.id);
-                            setDraft({ name: m.name, phone: m.phone ?? '' });
+                            setDraft({ name: m.name, phone: m.phone ?? '', city: m.city ?? '' });
                           }}
                         >
                           Edit
@@ -187,6 +263,20 @@ function MasterCard({
           </table>
         </div>
       )}
+
+      <div className="master-pager">
+        <span>
+          Page {page} of {pages}
+        </span>
+        <div className="pager-controls">
+          <button type="button" className="btn btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>
+          <button type="button" className="btn btn-sm" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+            Next
+          </button>
+        </div>
+      </div>
     </section>
   );
 }

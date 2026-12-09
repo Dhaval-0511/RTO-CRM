@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { api, ApiError, User } from '../api';
 import { PasswordStrength } from '../components/PasswordStrength';
 
@@ -12,6 +12,8 @@ type ProfilePageProps = {
 export function ProfilePage({ user, onBack, onUpdated, notify }: ProfilePageProps) {
   const [name, setName] = useState(user.name);
   const [username, setUsername] = useState(user.username ?? '');
+  const [email, setEmail] = useState(user.email ?? '');
+  const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState('');
 
@@ -21,19 +23,51 @@ export function ProfilePage({ user, onBack, onUpdated, notify }: ProfilePageProp
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState('');
 
+  useEffect(() => {
+    const trimmed = username.trim();
+    if (!trimmed || trimmed.length < 3 || trimmed.toLowerCase() === (user.username ?? '').toLowerCase()) {
+      setUsernameStatus('idle');
+      return;
+    }
+    setUsernameStatus('checking');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      api<{ data: { available: boolean } }>(`/auth/check-username?username=${encodeURIComponent(trimmed)}`, {
+        signal: ctrl.signal,
+      })
+        .then((res) => setUsernameStatus(res.data.available ? 'available' : 'taken'))
+        .catch(() => setUsernameStatus('idle'));
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [username, user.username]);
+
   const initial = user.name.trim().charAt(0).toUpperCase() || 'U';
   const sessionEnds = user.exp ? new Date(user.exp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '10 hours';
 
   const handleProfileSave = (e: FormEvent) => {
     e.preventDefault();
-    setProfileBusy(true);
     setProfileError('');
+    if (usernameStatus === 'taken') {
+      setProfileError('This username is already taken, please try another');
+      return;
+    }
+    const cleanEmail = email.trim();
+    if (!cleanEmail.toLowerCase().endsWith('@gmail.com') && !(user.role === 'admin' && cleanEmail.toLowerCase() === 'admin@rtocrm.local')) {
+      setProfileError('Only @gmail.com email addresses are accepted');
+      return;
+    }
+
+    setProfileBusy(true);
     api<{ data: User }>('/auth/profile', {
       method: 'PATCH',
-      body: JSON.stringify({ name: name.trim(), username: username.trim() }),
+      body: JSON.stringify({ name: name.trim(), username: username.trim(), email: cleanEmail }),
     })
       .then((res) => {
         onUpdated(res.data);
+        setUsernameStatus('idle');
         notify('Profile updated');
       })
       .catch((err: ApiError) => setProfileError(err.message))
@@ -68,13 +102,13 @@ export function ProfilePage({ user, onBack, onUpdated, notify }: ProfilePageProp
   return (
     <>
       <div className="page-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div className="profile-header-left">
           <button type="button" className="btn" onClick={onBack}>
             ← Back
           </button>
           <div>
             <h1 className="page-title">User Profile</h1>
-            <p className="page-subtitle">Manage your account details, role permissions, and password.</p>
+            <p className="page-subtitle">Manage your account details, email, and password.</p>
           </div>
         </div>
       </div>
@@ -84,7 +118,7 @@ export function ProfilePage({ user, onBack, onUpdated, notify }: ProfilePageProp
           <div className="master-card-header">
             <h2 className="master-card-title">Account Overview</h2>
             <span className={`role-badge ${user.role === 'staff' ? 'role-staff' : 'role-admin'}`}>
-              {user.role === 'staff' ? 'Staff · Full CRUD' : 'Admin · Monitoring'}
+              {user.role.toUpperCase()}
             </span>
           </div>
 
@@ -92,18 +126,14 @@ export function ProfilePage({ user, onBack, onUpdated, notify }: ProfilePageProp
             <div className="profile-summary">
               <div className="profile-avatar" aria-hidden="true">{initial}</div>
               <div>
-                <div style={{ fontWeight: 700, fontSize: 16 }}>{user.name}</div>
-                <div className="muted-text mono" style={{ fontSize: 13 }}>
+                <div className="profile-display-name">{user.name}</div>
+                <div className="muted-text mono profile-display-email">
                   {user.email || '—'}
                 </div>
               </div>
             </div>
 
             <div className="profile-meta">
-              <div>
-                <span className="muted-text">Role access: </span>
-                <strong>{user.role === 'staff' ? 'Create, Edit & Delete Cases / Masters' : 'Read-only Monitoring'}</strong>
-              </div>
               <div>
                 <span className="muted-text">Auto-logout at: </span>
                 <strong className="mono">{sessionEnds}</strong>
@@ -131,11 +161,28 @@ export function ProfilePage({ user, onBack, onUpdated, notify }: ProfilePageProp
               <label className="field">
                 <span className="field-label">Username</span>
                 <input
-                  className="input mono"
+                  className={`input mono ${usernameStatus === 'taken' ? 'input-error' : ''}`}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   required
                   minLength={3}
+                />
+                {usernameStatus === 'taken' && (
+                  <span className="field-error">This username is already taken, please try another</span>
+                )}
+                {usernameStatus === 'available' && (
+                  <span className="field-ok">Username is available</span>
+                )}
+              </label>
+
+              <label className="field">
+                <span className="field-label">Email address (@gmail.com)</span>
+                <input
+                  className="input"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
                 />
               </label>
 
