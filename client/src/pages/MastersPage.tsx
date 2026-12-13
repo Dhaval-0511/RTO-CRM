@@ -203,7 +203,7 @@ function MasterCard({
           <span className="search-icon" aria-hidden="true">⌕</span>
           <input
             className="input"
-            placeholder={`Search ${title.toLowerCase()}…`}
+            placeholder={hasCity ? 'Search by name, phone, or city…' : 'Search by name or phone…'}
             aria-label={`Search ${title}`}
             value={search}
             onChange={(e) => {

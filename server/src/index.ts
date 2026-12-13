@@ -265,10 +265,16 @@ for (const [p, table, hasCity] of MASTERS) {
     let where = 'TRUE';
     if (q.search) {
       const esc = q.search.replace(/[%_\\]/g, '\\$&');
+      const digits = q.search.replace(/[^0-9]/g, '');
       args.push(`%${esc}%`);
-      where = hasCity
-        ? `(name ILIKE $1 OR COALESCE(phone,'') ILIKE $1 OR COALESCE(city,'') ILIKE $1)`
-        : `(name ILIKE $1 OR COALESCE(phone,'') ILIKE $1)`;
+      const clauses = hasCity
+        ? [`name ILIKE $1`, `COALESCE(phone,'') ILIKE $1`, `COALESCE(city,'') ILIKE $1`]
+        : [`name ILIKE $1`, `COALESCE(phone,'') ILIKE $1`];
+      if (digits.length > 0) {
+        args.push(`%${digits}%`);
+        clauses.push(`regexp_replace(COALESCE(phone,''), '[^0-9]', '', 'g') ILIKE $${args.length}`);
+      }
+      where = `(${clauses.join(' OR ')})`;
     }
     const limit = q.limit ?? (q.page ? 6 : 1000);
     const page = q.page ?? 1;
@@ -325,7 +331,7 @@ r.get('/cases', auth, h(async (req, res) => {
     search: z.string().trim().optional(), status_field: z.enum(WORK).optional(), status: STATUS.optional(),
     pdd_status: PDD_STATUS.optional(),
     tdd_status: PDD_STATUS.optional(),
-    page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(10),
+    page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(25),
   }).parse(req.query);
   const w = ['c.deleted_at IS NULL'];
   const a: unknown[] = [];

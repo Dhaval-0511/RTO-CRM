@@ -19,7 +19,7 @@ import { StatusPill } from '../components/StatusPill';
 const CaseFormModal = lazy(() => import('./CaseFormModal').then((m) => ({ default: m.CaseFormModal })));
 const ConfirmModal = lazy(() => import('../components/ConfirmModal').then((m) => ({ default: m.ConfirmModal })));
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE = 25;
 
 type CasesPageProps = {
   isStaff: boolean;
